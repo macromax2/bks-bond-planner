@@ -22,7 +22,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>PORT</key>
-    <string>8000</string>
+    <string>8001</string>
   </dict>
 </dict>
 </plist>
