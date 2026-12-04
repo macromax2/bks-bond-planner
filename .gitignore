@@ -34,3 +34,6 @@ dist/
 *.pid
 backend/data/*
 !backend/data/.gitkeep
+
+# сгенерированная статическая страница (push идёт в ветку gh-pages)
+pages/

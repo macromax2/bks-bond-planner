@@ -120,8 +120,28 @@ git add -A && git commit -m "описание" && git push origin main
 - Refresh token БКС хранится только зашифрованно (Fernet по `ENCRYPTION_KEY`), API только на чтение (`trade-api-read`).
 - Перед публичным деплоем смените `SECRET_KEY`/`ENCRYPTION_KEY`, ограничьте CORS и доступ к порту.
 
+## GitHub Pages (статическая страница)
+
+Публичная демо-страница: **https://macromax2.github.io/bks-bond-planner/**
+
+```bash
+./scripts/build-pages.sh        # снимок данных из работающего бэкенда -> pages/
+git -C pages init && git -C pages add -A
+git -C pages commit -m "обновление снимка"
+git -C pages push -f origin gh-pages   # ветка gh-pages в этом же репо
+```
+
+Страница работает в двух режимах:
+
+1. **Статический** — данные из `pages/data/*.json`, лесенка и план советника
+   пересчитываются прямо в браузере; панель БКС отключена (синк требует бэкенда).
+2. **С живым бэкендом** — добавьте к адресу `?api=http://<адрес>:8010`
+   (бэкенд должен быть запущен; origin `https://macromax2.github.io` уже в CORS).
+
+Источник страницы — копия `backend/app/static/index.html` (скрипт `build-pages.sh`
+копирует её автоматически), поэтому UI всегда идентичен локальной версии.
+
 ## План доработок
 
-- GitHub Pages / публичный фронтенд для портфеля.
 - 52-недельный календарь купонов (сейчас помесячный), подтягивание live-котировок в UI.
 - PostgreSQL-вариант (`DATABASE_URL=postgresql+asyncpg://...`), Alembic-миграции под него.

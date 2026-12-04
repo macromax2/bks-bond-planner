@@ -28,7 +28,12 @@ class Settings(BaseSettings):
     moex_cache_ttl_seconds: int = 3600
 
     enable_scheduler: bool = True
-    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        # статическая страница GitHub Pages (режим ?api=http://<адрес>:8010)
+        "https://macromax2.github.io",
+    ]
 
     @property
     def data_dir(self) -> Path:

@@ -26,6 +26,7 @@
     </div>
     <div id="status" class="mb-4 text-sm text-slate-500"></div>
     <div id="error" class="mb-4 hidden rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"></div>
+    <div id="staticBanner" class="mb-4 hidden rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-800"></div>
 
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4 mb-6" id="cards"></div>
 
@@ -200,10 +201,199 @@ let chartCoupon=null;
 let lastAdvisorData=null;
 function setStatus(msg, isErr=false){ const e=document.getElementById('error'); const s=document.getElementById('status'); if(isErr){e.textContent=msg;e.classList.remove('hidden');s.textContent='';} else {e.classList.add('hidden');s.textContent=msg;} }
 
+/* ---- режим работы: живой бэкенд или статический снимок (GitHub Pages) ---- */
+const qsParams = new URLSearchParams(location.search);
+if(qsParams.has('api')) localStorage.setItem('api_base', (qsParams.get('api')||'').trim());
+const API_BASE = (localStorage.getItem('api_base') || '').replace(/\/+$/, '');
+let STATIC_MODE = false;
+const _snapCache = {};
+
+async function snapGet(file){
+  if(_snapCache[file]) return _snapCache[file];
+  const res = await fetch(file);
+  if(!res.ok) throw new Error('Нет снимка данных: ' + file);
+  _snapCache[file] = await res.json();
+  return _snapCache[file];
+}
+
+function staticOverlay(){
+  try{ return JSON.parse(localStorage.getItem('settings_overlay')||'{}'); }catch(e){ return {}; }
+}
+function saveStaticOverlay(o){ localStorage.setItem('settings_overlay', JSON.stringify(o)); }
+
+async function staticLadder(explicitTargets){
+  const snap = await snapGet('data/advisor.json');
+  const base = JSON.parse(JSON.stringify(snap.ladder || {}));
+  const targets = explicitTargets !== undefined ? explicitTargets : (staticOverlay().ladder_issuer_targets || null);
+  if(!targets) return base;
+  const def = Number(base.default_target_qty || 50);
+  const blocked = new Set(base.blocked_issuers || []);
+  (base.items||[]).forEach(it=>{
+    const has = targets && Object.prototype.hasOwnProperty.call(targets, it.issuer);
+    let t = parseInt(has ? targets[it.issuer] : def, 10);
+    if(isNaN(t)) t = def;
+    t = Math.max(0, Math.min(t, 100000));
+    it.target_qty = t;
+    it.buy_qty = Math.max(0, t - Math.floor(Number(it.current_qty)||0));
+    it.estimated_cost = Math.round(it.buy_qty * ((Number(it.price)||0) + (Number(it.aci)||0)) * 100) / 100;
+    it.blocked_by_issuer = blocked.has(it.issuer);
+    it.can_buy = it.buy_qty > 0 && !it.blocked_by_issuer;
+  });
+  const m = new Map();
+  (base.items||[]).forEach(it=>{
+    let e = m.get(it.issuer);
+    if(!e){ e = {issuer: it.issuer, target_qty: it.target_qty, current_qty: 0, buy_qty: 0, estimated_cost: 0, blocked: blocked.has(it.issuer)}; m.set(it.issuer, e); }
+    e.current_qty += Number(it.current_qty)||0;
+    e.buy_qty += it.buy_qty;
+    e.estimated_cost += it.estimated_cost;
+  });
+  base.issuer_summary = Array.from(m.values())
+    .map(v=>({...v, current_qty: Math.round(v.current_qty*100)/100, estimated_cost: Math.round(v.estimated_cost*100)/100}))
+    .sort((a,b)=>a.issuer.localeCompare(b.issuer,'ru'));
+  base.issuer_targets = Object.fromEntries(base.issuer_summary.map(v=>[v.issuer, v.target_qty]));
+  base.total_estimated_cost = Math.round(base.items.filter(i=>i.can_buy).reduce((a,i)=>a+i.estimated_cost,0)*100)/100;
+  return base;
+}
+
+async function staticPlan(params){
+  const p = JSON.parse(JSON.stringify(await snapGet('data/plan.json')));
+  const target = Number(params.get('target_monthly_coupon')||0);
+  const ytm = Number(params.get('assumed_ytm')||0);
+  const g = p.goal || (p.goal = {});
+  if(target > 0){
+    const snapT = Number(g.target_monthly_coupon)||50000;
+    const k = target / snapT;
+    const current = Number(g.current_monthly_coupon)||0;
+    g.target_monthly_coupon = target;
+    g.gap_monthly_coupon = Math.max(0, target - current);
+    if(ytm > 0){
+      g.assumed_ytm_pct = ytm;
+      g.required_additional_capital = Math.round(g.gap_monthly_coupon * 12 / (ytm/100) * 100) / 100;
+      g.required_total_capital = Math.round(target * 12 / (ytm/100) * 100) / 100;
+    }
+    (p.allocation||[]).forEach(a=>{
+      a.planned_amount = Math.round((Number(a.planned_amount)||0) * k * 100) / 100;
+      if(a.monthly_amount != null) a.monthly_amount = Math.round(Number(a.monthly_amount) * k * 100) / 100;
+    });
+    p.notes = [...(p.notes||[]), 'Статический режим: распределение по бумагам — из снимка данных, суммы масштабированы под указанную цель.'];
+  }
+  return p;
+}
+
+async function staticApi(path, init){
+  const [p, q] = path.split('?');
+  const key = p.replace(/^\/api\//, '');
+  const method = (init.method||'GET').toUpperCase();
+  STATIC_MODE = true;
+  applyStaticUI();
+
+  if(key === 'demo/login' && method === 'POST') return {access_token: 'static-demo', static: true};
+  if(key === 'bks/status') return {connected: false, static: true};
+  if(key.startsWith('bks/')) throw new Error('Статический режим: подключение и синк БКС доступны только при запущенном бэкенде (см. README).');
+  if(key === 'portfolio/enrich') throw new Error('Статический режим: обогащение MOEX выполняет бэкенд при его запуске.');
+
+  if(key === 'advisor/ladder' && method === 'POST'){
+    const body = init.body ? JSON.parse(init.body) : {};
+    const targets = body.issuer_targets;
+    if(targets){
+      const ov = staticOverlay(); ov.ladder_issuer_targets = targets; saveStaticOverlay(ov);
+      return await staticLadder(targets);
+    }
+    return await staticLadder();
+  }
+
+  if(key === 'settings'){
+    const merged = {...(await snapGet('data/settings.json')), ...staticOverlay()};
+    if(method === 'PUT' || method === 'POST'){
+      const body = init.body ? JSON.parse(init.body) : {};
+      const ov = {...staticOverlay(), ...body};
+      saveStaticOverlay(ov);
+      return {...merged, ...ov};
+    }
+    return merged;
+  }
+
+  if(key === 'dashboard/summary'){
+    const snap = await snapGet('data/summary.json');
+    const ov = staticOverlay();
+    if(ov.max_issuer_share != null) snap.diversification_threshold = ov.max_issuer_share;
+    return snap;
+  }
+
+  if(key === 'advisor/plan') return await staticPlan(new URLSearchParams(q||''));
+  if(key === 'advisor/recommendations'){
+    const snap = await snapGet('data/advisor.json');
+    const ov = staticOverlay();
+    if(ov.max_issuer_share != null && ov.max_issuer_share !== undefined) snap.settings = {...snap.settings, max_issuer_share: ov.max_issuer_share};
+    if(ov.ladder_issuer_targets && Object.keys(ov.ladder_issuer_targets).length){
+      snap.ladder = await staticLadder(ov.ladder_issuer_targets);
+      snap.settings = {...snap.settings, ladder_issuer_targets: ov.ladder_issuer_targets};
+    }
+    return snap;
+  }
+
+  const file = {
+    'dashboard/calendar': 'data/calendar.json',
+  }[key];
+  if(file) return await snapGet(file);
+  throw new Error('Статический режим: нет данных для ' + path);
+}
+
+function applyStaticUI(){
+  if(!STATIC_MODE) return;
+  const banner = document.getElementById('staticBanner');
+  const base = 'Статический режим (GitHub Pages): показан снимок данных, логика советника считается в браузере.';
+  snapGet('data/meta.json').then(m=>{
+    banner.textContent = base + (m.exported_at ? ` Снимок от ${m.exported_at}.` : '') +
+      ' Живой бэкенд: добавьте к адресу страницы ?api=http://<адрес>:8010';
+  }).catch(()=>{ banner.textContent = base; });
+  banner.classList.remove('hidden');
+  ['bksToken','bksConnectBtn','bksSyncBtn','bksEnrichBtn'].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el){ el.disabled = true; el.classList.add('opacity-50','cursor-not-allowed'); }
+  });
+  const st = document.getElementById('bksStatus');
+  if(st) st.textContent = 'Статус: статический режим (бэкенд не подключён)';
+  const rep = document.getElementById('bksReport');
+  if(rep) rep.textContent = 'Синк БКС и обогащение MOEX работают только при запущенном бэкенде. Страница с бэкендом: ?api=http://<адрес>:8010';
+}
+
+async function detectMode(){
+  try{
+    const ctrl = new AbortController();
+    const t = setTimeout(()=>ctrl.abort(), 4000);
+    const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal});
+    clearTimeout(t);
+    if(r.ok) return;
+  }catch(e){ /* нет сервера */ }
+  STATIC_MODE = true;
+  applyStaticUI();
+}
+
 async function api(path, init={}){
-  const res = await fetch(path, { ...init, headers: { 'Content-Type':'application/json', ...(token()?{Authorization:`Bearer ${token()}`}:{}), ...(init.headers||{}) } });
-  if(!res.ok) throw new Error(await res.text());
-  return res.json();
+  const url = API_BASE + path;
+  let resp = null, netErr = null;
+  try{
+    resp = await fetch(url, { ...init, headers: { 'Content-Type':'application/json', ...(token()?{Authorization:`Bearer ${token()}`}:{}), ...(init.headers||{}) } });
+  }catch(e){ netErr = e; }
+
+  if(resp && resp.ok) return resp.json();
+  // фолбэк на статический снимок — только если сервера нет / страница статическая
+  const canFallback = netErr || !resp || [404, 405, 501].includes(resp.status);
+  if(!canFallback){
+    const txt = await resp.text();
+    throw new Error(txt || ('HTTP ' + resp.status));
+  }
+  try{
+    return await staticApi(path, init);
+  }catch(e){
+    if(netErr) throw new Error('Сервер недоступен: ' + (netErr.message || netErr));
+    if(resp){
+      const txt = await resp.text();
+      throw new Error(txt || ('HTTP ' + resp.status));
+    }
+    throw e;
+  }
 }
 
 function card(title, value, hint, help){
@@ -500,9 +690,6 @@ document.getElementById('bksEnrichBtn').onclick = async ()=>{
   }catch(e){ rep.textContent = 'Ошибка MOEX: ' + e.message; }
 };
 
-refreshBksStatus();
-
-document.getElementById('strategyLadderBtn').onclick = async ()=>{ setActiveStrategy('ladder'); await loadLadder(); };
 document.getElementById('strategyLadderBtn').onclick = async ()=>{ setActiveStrategy('ladder'); await loadLadder(); };
 document.getElementById('strategyGoalBtn').onclick = ()=>{ setActiveStrategy('goal'); };
 
@@ -579,7 +766,11 @@ document.getElementById('saveThreshold').onclick = async ()=>{
     setStatus('Порог диверсификации сохранён.');
   }catch(e){ setStatus(e.message, true); }
 };
-load();
+(async function boot(){
+  await detectMode();
+  await refreshBksStatus();
+  load();
+})();
 </script>
 </body>
 </html>
