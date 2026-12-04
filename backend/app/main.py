@@ -1,26 +1,42 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, bks, dashboard, demo, portfolio
-from app.api import advisor
+import app.models  # noqa: F401
+from app.api import advisor, auth, bks, dashboard, demo, portfolio
 from app.api import settings as settings_api
 from app.core.config import settings
 from app.db.base import Base
 from app.db.session import engine
-import app.models  # noqa: F401
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    settings.data_dir  # ensure data dir exists
+    settings.data_dir  # noqa: B018 — ensure data dir exists
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    try:
+        from app.db.migrations import stamp_if_unversioned
+
+        await stamp_if_unversioned(engine)
+    except Exception:  # noqa: BLE001
+        logger.exception("alembic stamp failed (schema still created via create_all)")
+
+    from app.workers.scheduler import setup_scheduler
+
+    sched = setup_scheduler()
+    sched.start()
     yield
+    try:
+        sched.shutdown(wait=False)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

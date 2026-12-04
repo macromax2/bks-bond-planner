@@ -2,33 +2,65 @@
 
 > Репозиторий: https://github.com/macromax2/bks-bond-planner
 
-Локальное веб-приложение для планирования облигационного портфеля БКС: демо-режим, дашборд, структура, календарь купонов, радар событий, настройки диверсификации и «Умный советник» (лесенка/цель по купонному доходу).
+Локальное веб-приложение для планирования облигационного портфеля БКС: демо-режим, дашборд, структура, календарь купонов, радар событий, настройки диверсификации и «Умный советник» (лесенка / купонный доход).
 
-## Что реализовано (MVP/demo)
+## Что реализовано
 
-- **FastAPI + SQLite + SQLAlchemy async**; статика UI отдаётся FastAPI (`/`).
-- **Демо-вход**: `POST /api/demo/login` (seed демо-портфеля и купонов).
-- **Дашборд**: стоимость, P&L, структура, 12м купоны, ближайший купон.
-- **Эмитенты/риски**: концентрация, порог диверсификации (настраиваемый), карточка бумаги/НКД, радар событий 30 дней (оферта/погашение).
-- **Календарь купонов**: помесячно, раскрываемые дни.
-- **Умный советник**:
-  - **Лесенка**: цель по количеству штук на каждого эмитента, сохранение целей, шкала выполнения.
-  - **Купонный доход**: цель в месяц/год, горизонт, ежемесячный взнос, план покупок/пропорций, замены при погашении.
-
-> BKS real sync / MOEX live enrichment / полноценные тесты и миграции — следующие итерации.
+- **FastAPI + SQLite (async) + SQLAlchemy 2**, статика UI отдаётся FastAPI (`/`).
+- **Демо-режим**: `POST /api/demo/login` — реальные ISIN/тикеры MOEX в демо-портфеле.
+- **Реальный синк БКС** (read-only refresh token):
+  - `POST /api/bks/connect` — обмен refresh token → access token (хранение зашифровано);
+  - `POST /api/bks/sync` — `portfolio` + `limits` → `positions`, `trades` + `operations` → `transactions`
+    (идемпотентно по `external_id`, окно до 1825 дней);
+  - `GET /api/bks/limits`, `GET /api/bks/status`.
+- **MOEX ISS enrichment** (`POST /api/portfolio/enrich`, `/api/bks/sync?enrich=true`):
+  - резолв ISIN→SECID (поиск ISS), эмитент/ИНН, листинг;
+  - котировки кросс-досочно: цена ₽/шт, НКД, купон, YTM, дюрация, **NUMTRADES/VALTODAY → живая ликвидность**;
+  - полный график купонов из bondization (пейджинг), НКД считается из графика;
+  - ошибки по отдельной бумаге не валят весь пакет: `{"enriched": [...], "failed": [...], "not_found": [...]}`.
+- **Советник**:
+  - **Лесенка**: цель по кол-ву штук на эмитента, **цели сохраняются** (`ladder_issuer_targets`), шкалы прогресса;
+  - **Купонный доход**: цель в месяц/год, горизонт, ежемесячный взнос, план пропорций, замены при погашении;
+  - ликвидность по MOEX (ОФЗ / листинг 1–2 / число сделок), **T+1**: у кандидата `buy_until` — крайний день покупки.
+- **Планировщик (APScheduler)**: ежедневное обновление токена БКС (04:15), синк портфеля (05:15),
+  обогащение MOEX (06:15) и котировки каждые 4 часа. Отключается `ENABLE_SCHEDULER=false`.
 
 ## Быстрый запуск (локально)
 
 ```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
-cp ../.env.example ../.env   # при необходимости заполните SECRET_KEY/ENCRYPTION_KEY
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+./scripts/start-daemon.sh   # фоном + проверка health
+./scripts/status.sh         # адреса (локально / для телефона)
+./scripts/stop.sh
 ```
 
-Откройте http://127.0.0.1:8000 и нажмите «Войти в демо».
+Или вручную:
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cp ../.env.example ../.env
+uvicorn app.main:app --host 0.0.0.0 --port 8010
+```
+
+Откройте http://127.0.0.1:8010 и нажмите «Войти в демо».
+С телефона/другого ПК в той же Wi-Fi: http://<IP-Mac>:8010 (см. `./scripts/status.sh`).
+
+## Тесты, линтер, миграции
+
+```bash
+cd backend && source .venv/bin/activate
+python -m pytest tests -q     # 22 теста: API, советник, MOEX, alembic
+ruff check app tests          # стиль/ошибки
+
+# миграции
+alembic revision --autogenerate -m "описание"   # новая миграция
+alembic upgrade head                             # применить
+alembic current                                  # текущая ревизия
+```
+
+Схема: на старте приложение создаёт таблицы (`create_all`) и проставляет `alembic_version=head`,
+поэтому существующие БД корректно принимают будущие миграции. На чистой БД можно сразу `alembic upgrade head`.
 
 ## Запуск 24/7
 
@@ -40,37 +72,32 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Приложение: http://localhost:8000. Данные SQLite сохраняются в `backend/data/` (volume). Перезапуск автоматический (`restart: unless-stopped`).
+Приложение: http://localhost:8000. Данные SQLite — volume `backend/data/`, автоперезапуск `restart: unless-stopped`,
+healthcheck по `/api/health`.
 
 ### Вариант 2: macOS launchd (локально 24/7)
 
 ```bash
-chmod +x scripts/run_prod.sh
 cp scripts/com.bks.bond-planner.plist ~/Library/LaunchAgents/
-launchctl unload ~/Library/LaunchAgents/com.bks.bond-planner.plist 2>/dev/null || true
 launchctl load ~/Library/LaunchAgents/com.bks.bond-planner.plist
 ```
 
-Логи: `backend/data/launchd.out.log`, `backend/data/launchd.err.log`. Остановить: `launchctl unload ~/Library/LaunchAgents/com.bks.bond-planner.plist`.
+> Замечание: из каталога с TCC-ограничением (например, `Documents`) launchd может отдавать
+> «Operation not permitted» — тогда используйте вариант 3.
 
-### Вариант 3: простой фоновой процесс
+### Вариант 3: фоновый процесс (сейчас используется)
 
 ```bash
-chmod +x scripts/run_prod.sh
-PORT=8000 nohup ./scripts/run_prod.sh > backend/data/app.log 2>&1 &
+./scripts/start-daemon.sh    # nohup + PID в backend/data/app.pid
+./scripts/stop.sh
 ```
 
 ## Git
 
-Репозиторий не привязан к remote. Для публикации:
+Репозиторий уже опубликован: https://github.com/macromax2/bks-bond-planner
 
 ```bash
-git init
-git add .
-git commit -m "Initial MVP: BKS bond planner demo"
-git branch -M main
-git remote add origin <YOUR_REPO_URL>
-git push -u origin main
+git add -A && git commit -m "описание" && git push origin main
 ```
 
 `.env`, `*.db`, `.venv`, `node_modules`, egg-info игнорируются `.gitignore`.
@@ -78,16 +105,23 @@ git push -u origin main
 ## Основные API
 
 - `GET /api/health`
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
 - `POST /api/demo/login`
-- `GET /api/dashboard/summary`
-- `GET /api/dashboard/calendar?months=12`
+- `GET /api/dashboard/summary`, `GET /api/dashboard/calendar?months=12`
+- `GET /api/portfolio/positions`, `GET /api/portfolio/transactions?kind=`, `POST /api/portfolio/enrich`
+- `POST /api/bks/connect`, `GET /api/bks/status`, `POST /api/bks/sync`, `GET /api/bks/limits`
 - `GET/PUT /api/settings`
-- `GET /api/advisor/recommendations`
-- `POST /api/advisor/ladder`
-- `GET /api/advisor/plan`
+- `GET /api/advisor/recommendations`, `POST /api/advisor/ladder`
+- `GET /api/advisor/plan`, `GET /api/advisor/goal`
 
 ## Безопасность
 
 - Не коммитьте `.env` и БД.
-- Refresh token БКС должен храниться только зашифрованным (модель/поля предусмотрены).
-- Перед публичным деплоем смените `SECRET_KEY` и `ENCRYPTION_KEY`, ограничьте CORS/доступ.
+- Refresh token БКС хранится только зашифрованно (Fernet по `ENCRYPTION_KEY`), API только на чтение (`trade-api-read`).
+- Перед публичным деплоем смените `SECRET_KEY`/`ENCRYPTION_KEY`, ограничьте CORS и доступ к порту.
+
+## План доработок
+
+- GitHub Pages / публичный фронтенд для портфеля.
+- 52-недельный календарь купонов (сейчас помесячный), подтягивание live-котировок в UI.
+- PostgreSQL-вариант (`DATABASE_URL=postgresql+asyncpg://...`), Alembic-миграции под него.

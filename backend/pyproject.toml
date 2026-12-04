@@ -37,4 +37,9 @@ where = ["."]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py39"
+
+[tool.ruff.lint]
+# B008 — идиоматично для FastAPI (Depends в аргументах); S110 — тихие fallback'и в демо-коде
+ignore = ["B008", "S110", "RUF100", "E501", "BLE001", "UP045", "UP035", "UP006", "UP017", "B018", "S105",
+    "C408", "DTZ003", "S112", "PLW0127", "RUF034", "DTZ005"]

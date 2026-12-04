@@ -13,13 +13,36 @@ from app.models.coupon_schedule import CouponSchedule
 from app.models.position import Position
 from app.models.user import User
 
-
 RATING_ORDER = ["D","C","CC","CCC-","CCC","CCC+","B-","B","B+","BB-","BB","BB+","BBB-","BBB","BBB+","A-","A","A+","AA-","AA","AA+","AAA"]
 RATING_RANK = {r:i for i,r in enumerate(RATING_ORDER)}
 
 def rating_rank(r):
     if not r: return -1
     return RATING_RANK.get(str(r).upper().strip(), -1)
+
+
+def liquidity(m) -> dict[str, Any]:
+    """Оценка ликвидности: ОФЗ + листинг 1-2 + число сделок (MOEX NUMTRADES)."""
+    if not m:
+        return {"score": 0, "label": "нет данных", "liquid": False}
+    trades = m.trades_count or 0
+    level = m.list_level
+    if m.is_ofz:
+        score, label = 3, "высокая (ОФЗ)"
+    elif level == 1 and trades >= 50:
+        score, label = 3, "высокая"
+    elif level in (1, 2) or trades >= 20:
+        score, label = 2, "средняя"
+    elif trades >= 5 or level == 3:
+        score, label = 1, "низкая"
+    else:
+        score, label = 0, "нет данных"
+    return {"score": score, "label": label, "liquid": score >= 2}
+
+
+def settlement_deadline(record_date: date) -> date:
+    """Купить успеть до: дата фиксации - 2 календарных дня (T+1 расчеты + запас)."""
+    return record_date - timedelta(days=2)
 
 DEFAULT_SETTINGS = {
     "max_issuer_share": 0.10,
@@ -111,8 +134,8 @@ async def _candidate_universe(db: AsyncSession) -> list[BondMeta]:
     rows = res.scalars().all()
     # prefer liquid
     def score(m: BondMeta):
-        liq = 1 if (m.is_ofz or (m.list_level in (1, 2))) else 0
-        return (liq, m.ytm or 0)
+        li = liquidity(m)
+        return (li["score"], m.trades_count or 0, m.ytm or 0)
     rows.sort(key=score, reverse=True)
     return rows
 
@@ -164,12 +187,14 @@ async def strategy_weekly_coupons(db: AsyncSession, user: User, weeks: int = 52)
         )
         for cs, m in cs_res.all():
             rec = cs.record_date or (cs.coupon_date - timedelta(days=1))
-            # T+1/registry: need to be on record by settlement; simple guard T+2
-            eligible_by_settlement = rec >= today + timedelta(days=2)
+            # T+1/registry: расчеты Т+1, поэтому покупаем не позже чем за 2 дня до даты фиксации
+            buy_until = settlement_deadline(rec)
+            eligible_by_settlement = buy_until >= today
             wk = _week_key(cs.coupon_date)
             issuer = m.emitent_title or "Неизвестно"
             blocked_by_issuer = issuer in blocked
-            liquid = bool(m.is_ofz or (m.list_level in (1, 2)))
+            li = liquidity(m)
+            liquid = li["liquid"]
             cand_cs_map[wk].append({
                 "isin": m.isin,
                 "ticker": m.secid or m.isin,
@@ -184,6 +209,9 @@ async def strategy_weekly_coupons(db: AsyncSession, user: User, weeks: int = 52)
                 "price": m.market_price,
                 "aci": m.aci,
                 "liquid": liquid,
+                "liquidity": li["label"],
+                "trades_count": m.trades_count,
+                "buy_until": buy_until.isoformat(),
                 "eligible_by_settlement": eligible_by_settlement,
                 "blocked_by_issuer": blocked_by_issuer,
                 "coupon_type": m.coupon_type,
@@ -210,8 +238,8 @@ async def strategy_weekly_coupons(db: AsyncSession, user: User, weeks: int = 52)
         "empty_weeks": suggestions,
         "blocked_issuers": sorted(blocked),
         "notes": [
-            "Учитывается Т+1/запись в реестр: кандидат помечается как непригодный по срокам, если дата фиксации раньше чем сегодня+2 дня.",
-            "Фильтр ликвидности MVP: ОФЗ или листинг 1-2 уровня считаются ликвидными.",
+            "Т+1/реестр: у каждого кандидата есть поле buy_until — успеть купить не позже этой даты, иначе купон за эту дату не получите.",
+            "Ликвидность по MOEX: ОФЗ и листинг 1-2 уровня + число сделок (NUMTRADES).",
             "Эмитенты сверх порога диверсификации исключаются из рекомендаций на покупку.",
         ],
     }
@@ -323,7 +351,10 @@ async def strategy_balance(db: AsyncSession, user: User) -> dict[str, Any]:
                 "aci": m.aci,
                 "coupon_type": m.coupon_type,
                 "is_ofz": bool(m.is_ofz),
-                "liquid": bool(m.is_ofz or (m.list_level in (1, 2))),
+                "liquid": liquidity(m)["liquid"],
+                "liquidity": liquidity(m)["label"],
+                "trades_count": m.trades_count,
+                "list_level": m.list_level,
                 "blocked_by_issuer": issuer in blocked,
             })
         res.sort(key=lambda x: (0 if not x["blocked_by_issuer"] else 1, -(x["ytm"] or 0)))
@@ -399,7 +430,7 @@ async def investment_plan(
         issuer = m.emitent_title or "Неизвестно"
         if issuer in blocked:
             continue
-        liquid = bool(m.is_ofz or (m.list_level in (1, 2)))
+        liquid = liquidity(m)["liquid"]
         if not liquid:
             continue
         picks.append(m)
@@ -457,10 +488,10 @@ async def investment_plan(
             continue
         if m.maturity_date <= horizon_end:
             # find similar candidate: same bucket type, not same isin, not blocked, liquid
-            def same_bucket(x: BondMeta) -> bool:
-                if m.is_ofz:
+            def same_bucket(x: BondMeta, _m: BondMeta = m) -> bool:
+                if _m.is_ofz:
                     return bool(x.is_ofz)
-                m_f = (m.coupon_type or "fixed") == "floater"
+                m_f = (_m.coupon_type or "fixed") == "floater"
                 x_f = (x.coupon_type or "fixed") == "floater"
                 return (not x.is_ofz) and (m_f == x_f)
             sim = []
@@ -471,7 +502,7 @@ async def investment_plan(
                 if not same_bucket(x):
                     continue
                 sim.append(x)
-            sim.sort(key=lambda x: (1 if (x.is_ofz or x.list_level in (1,2)) else 0, x.ytm or 0), reverse=True)
+            sim.sort(key=lambda x: (liquidity(x)["score"], x.ytm or 0), reverse=True)
             repl = sim[0] if sim else None
             replacements.append({
                 "ticker": m.secid or m.isin,

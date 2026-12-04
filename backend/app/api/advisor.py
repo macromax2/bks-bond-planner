@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import json
+from typing import Dict
+
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.user import User
-import json
-from typing import Dict
-from pydantic import BaseModel
-from app.services.advisor_service import get_recommendations, goal_calculator, investment_plan, strategy_ladder
+from app.services.advisor_service import (
+    get_recommendations,
+    goal_calculator,
+    investment_plan,
+    strategy_ladder,
+)
 
 router = APIRouter(prefix="/advisor", tags=["advisor"])
 

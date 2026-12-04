@@ -90,6 +90,30 @@
   </div>
 
     <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm mb-6">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="font-medium">Подключение БКС</h2>
+          <div class="text-sm text-slate-500 mt-1">Только чтение (refresh token из кабинета брокера). Синк: позиции, лимиты, сделки, операции.</div>
+        </div>
+        <div id="bksStatus" class="text-sm text-slate-500">Статус: не подключено</div>
+      </div>
+      <div class="grid gap-3 md:grid-cols-4 mb-3">
+        <div class="md:col-span-2">
+          <label class="text-xs text-slate-500">Refresh token</label>
+          <input id="bksToken" type="password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="refresh token" autocomplete="off" />
+        </div>
+        <div class="flex items-end gap-2">
+          <button id="bksConnectBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white flex-1">Подключить</button>
+          <button id="bksSyncBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm flex-1">Синк</button>
+        </div>
+        <div class="flex items-end">
+          <button id="bksEnrichBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm w-full">Обновить MOEX</button>
+        </div>
+      </div>
+      <div id="bksReport" class="text-xs text-slate-500"></div>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm mb-6">
       <div class="mb-4">
         <h2 class="font-medium">Умный советник</h2>
         <div class="text-sm text-slate-500 mt-1">Выберите стратегию — откроется только она.</div>
@@ -425,6 +449,59 @@ async function loadLadder(issuerTargets=null){
 }
 
 document.getElementById('recalcLadderBtn').onclick = async ()=>{ await loadLadder(collectIssuerTargets()); };
+async function refreshBksStatus(){
+  try{
+    const st = await api('/api/bks/status');
+    document.getElementById('bksStatus').textContent = st.connected ? 'Статус: подключено' : 'Статус: не подключено';
+    return st;
+  }catch(e){ return {connected:false}; }
+}
+
+document.getElementById('bksConnectBtn').onclick = async ()=>{
+  const t = document.getElementById('bksToken').value.trim();
+  const rep = document.getElementById('bksReport');
+  if(!t){ rep.textContent = 'Вставьте refresh token.'; return; }
+  if(!token()){ setStatus('Сначала войдите в демо (токен сессии).', true); return; }
+  rep.textContent = 'Подключаемся...';
+  try{
+    await api('/api/bks/connect', {method:'POST', body: JSON.stringify({refresh_token: t})});
+    document.getElementById('bksToken').value = '';
+    await refreshBksStatus();
+    rep.textContent = 'Подключено. Теперь нажмите «Синк» для загрузки портфеля.';
+  }catch(e){ rep.textContent = 'Ошибка подключения: ' + e.message; }
+};
+
+document.getElementById('bksSyncBtn').onclick = async ()=>{
+  const rep = document.getElementById('bksReport');
+  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
+  rep.textContent = 'Синхронизация (portfolio/limits/trades/operations)...';
+  try{
+    const r = await api('/api/bks/sync', {method:'POST'});
+    const parts = [];
+    if(r.positions!=null) parts.push(`позиций: ${r.positions}`);
+    if(r.trades) parts.push(`сделок: +${r.trades.created} (повт. ${r.trades.skipped})`);
+    if(r.operations) parts.push(`операций: +${r.operations.created} (повт. ${r.operations.skipped})`);
+    if(r.enrichment) parts.push(`MOEX обогащено: ${r.enrichment.enriched?.length ?? 0}, ошибок: ${r.enrichment.failed?.length ?? 0}`);
+    if(r.errors && r.errors.length) parts.push(`ошибки: ${r.errors.join('; ')}`);
+    rep.textContent = 'Синк готово: ' + parts.join(' · ');
+    await refreshBksStatus();
+    if(r.positions) await load();
+  }catch(e){ rep.textContent = 'Ошибка синка: ' + e.message; }
+};
+
+document.getElementById('bksEnrichBtn').onclick = async ()=>{
+  const rep = document.getElementById('bksReport');
+  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
+  rep.textContent = 'Обновляем котировки и купоны из MOEX ISS...';
+  try{
+    const r = await api('/api/portfolio/enrich', {method:'POST'});
+    rep.textContent = `MOEX: обновлено ${r.enriched?.length ?? 0}, ошибок ${r.failed?.length ?? 0}` + (r.positions_price_updated!=null?`, цен обновлено: ${r.positions_price_updated}`:'');
+    if(r.enriched?.length) await load();
+  }catch(e){ rep.textContent = 'Ошибка MOEX: ' + e.message; }
+};
+
+refreshBksStatus();
+
 document.getElementById('strategyLadderBtn').onclick = async ()=>{ setActiveStrategy('ladder'); await loadLadder(); };
 document.getElementById('strategyLadderBtn').onclick = async ()=>{ setActiveStrategy('ladder'); await loadLadder(); };
 document.getElementById('strategyGoalBtn').onclick = ()=>{ setActiveStrategy('goal'); };

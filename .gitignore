@@ -29,3 +29,8 @@ dist/
 
 # Misc
 *.log
+
+# runtime
+*.pid
+backend/data/*
+!backend/data/.gitkeep

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import json
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import delete, select
@@ -9,7 +11,91 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_secret, encrypt_secret
 from app.integrations.bks_client import BksClient
 from app.models.position import Position
+from app.models.transaction import Transaction
 from app.models.user import User
+
+logger = logging.getLogger(__name__)
+
+LIST_KEYS = ("items", "content", "data", "trades", "operations", "results", "records", "list", "rows")
+
+
+def _rows(payload: Any) -> list[dict[str, Any]]:
+    """Достаём список записей из ответа BKS любого разумного вида."""
+    if isinstance(payload, list):
+        return [r for r in payload if isinstance(r, dict)]
+    if isinstance(payload, dict):
+        for k in LIST_KEYS:
+            v = payload.get(k)
+            if isinstance(v, list):
+                return [r for r in v if isinstance(r, dict)]
+        for k in ("page", "result", "payload", "body"):
+            v = payload.get(k)
+            if isinstance(v, dict):
+                inner = _rows(v)
+                if inner:
+                    return inner
+        # объект с единственным списочным значением
+        for v in payload.values():
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                return v
+    return []
+
+
+def _pick(item: dict[str, Any], *names: str) -> Any:
+    for n in names:
+        if n in item and item[n] not in (None, ""):
+            return item[n]
+    # case-insensitive fallback
+    lower = {str(k).lower(): v for k, v in item.items()}
+    for n in names:
+        v = lower.get(n.lower())
+        if v not in (None, ""):
+            return v
+    return None
+
+
+def _to_float(v: Any) -> Optional[float]:
+    if v is None or v == "":
+        return None
+    if isinstance(v, str):
+        v = v.replace("\xa0", "").replace(" ", "").replace(",", ".")
+    try:
+        return float(v)
+    except Exception:
+        return None
+
+
+def _to_dt(v: Any) -> Optional[datetime]:
+    if not v:
+        return None
+    s = str(v).strip()
+    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d", "%d.%m.%Y %H:%M:%S", "%d.%m.%Y"):
+        try:
+            dt = datetime.strptime(s[:26] if "%z" not in fmt else s, fmt)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            continue
+    # ISO with timezone offset like +03:00
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _kind_from_operation(op_type: str) -> str:
+    t = (op_type or "").lower()
+    if "coupon" in t or "купон" in t:
+        return "coupon"
+    if "dividend" in t or "дивиденд" in t:
+        return "dividend"
+    if any(x in t for x in ("repayment", "payingoff", "amort", "погашен")):
+        # full repayment vs partial amortization
+        return "amortization" if "part" in t or "частич" in t else "amortization"
+    if any(x in t for x in ("buy", "sell", "trade", "покуп", "продаж")):
+        return "trade"
+    return "other"
 
 
 class BksService:
@@ -17,6 +103,7 @@ class BksService:
         self.db = db
         self.client = BksClient()
 
+    # ---------- auth ----------
     async def connect(self, user: User, refresh_token: str) -> dict[str, Any]:
         token_data = await self.client.exchange_refresh_token(refresh_token)
         access = token_data.get("access_token")
@@ -45,59 +132,203 @@ class BksService:
             raise ValueError("BKS did not return access_token")
         user.bks_access_token_encrypted = encrypt_secret(access)
         user.bks_access_token_expires_at = self.client.access_expiry(token_data.get("expires_in"))
-        # some providers rotate refresh token
         if token_data.get("refresh_token"):
             user.bks_refresh_token_encrypted = encrypt_secret(token_data["refresh_token"])
         await self.db.commit()
         return access
 
+    # ---------- sync ----------
+    async def sync_all(
+        self,
+        user: User,
+        *,
+        days: int = 365,
+        include_trades: bool = True,
+        include_operations: bool = True,
+    ) -> dict[str, Any]:
+        """Полный синк: позиции, лимиты, сделки и операции -> positions/transactions."""
+        access = await self._get_access_token(user)
+        report: dict[str, Any] = {"errors": []}
+
+        # 1) позиции + лимиты
+        try:
+            portfolio = await self.client.get_portfolio(access)
+            report["positions"] = await self._save_positions(user, portfolio)
+            report["portfolio_raw_count"] = len(portfolio)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("portfolio sync failed")
+            report["errors"].append(f"portfolio: {e}")
+
+        try:
+            report["limits"] = await self.client.get_limits(access)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("limits failed")
+            report["errors"].append(f"limits: {e}")
+            report["limits"] = None
+
+        start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT00:00:00")
+        end = datetime.now(timezone.utc).strftime("%Y-%m-%dT23:59:59")
+
+        # 2) сделки -> transactions(kind=trade)
+        if include_trades:
+            try:
+                payload = await self.client.search_trades(
+                    access, {"startDateTime": start, "endDateTime": end}, page=0, size=1000
+                )
+                report["trades"] = await self._save_trades(user, _rows(payload))
+            except Exception as e:  # noqa: BLE001
+                logger.exception("trades sync failed")
+                report["errors"].append(f"trades: {e}")
+
+        # 3) операции (купоны/амортизация/дивиденды) -> transactions
+        if include_operations:
+            try:
+                payload = await self.client.search_operations(
+                    access, {"startDateTime": start, "endDateTime": end}, page=0, size=1000
+                )
+                report["operations"] = await self._save_operations(user, _rows(payload))
+            except Exception as e:  # noqa: BLE001
+                logger.exception("operations sync failed")
+                report["errors"].append(f"operations: {e}")
+
+        await self.db.commit()
+        report["synced_at"] = datetime.now(timezone.utc).isoformat()
+        return report
+
     async def sync_portfolio(self, user: User) -> dict[str, Any]:
+        """Совместимость: только позиции+лимиты."""
         access = await self._get_access_token(user)
         portfolio = await self.client.get_portfolio(access)
         limits = await self.client.get_limits(access)
+        n = await self._save_positions(user, portfolio)
+        await self.db.commit()
+        return {"positions": n, "limits": limits, "raw_count": len(portfolio)}
 
-        # Replace snapshot for simplicity in MVP
+    async def _save_positions(self, user: User, portfolio: list[dict[str, Any]]) -> int:
         await self.db.execute(delete(Position).where(Position.user_id == user.id))
-
-        positions: list[Position] = []
+        count = 0
         for item in portfolio:
-            # BKS portfolio shape may vary; map defensively
-            ticker = item.get("ticker") or item.get("symbol") or item.get("secid")
+            ticker = _pick(item, "ticker", "symbol", "secid", "baseAssetTicker")
             if not ticker:
                 continue
-            qty = item.get("quantity") or item.get("qty") or item.get("balance") or 0
-            try:
-                qty = float(qty)
-            except Exception:
-                qty = 0
-            pos = Position(
-                user_id=user.id,
-                account=item.get("account") or item.get("agreementNumber"),
-                ticker=str(ticker),
-                isin=item.get("isin") or item.get("ISIN"),
-                class_code=item.get("classCode") or item.get("class_code"),
-                exchange=item.get("exchange"),
-                instrument_type=item.get("instrumentType") or item.get("type"),
-                quantity=qty,
-                average_price=_to_float(item.get("averagePrice") or item.get("balancePrice")),
-                current_price=_to_float(item.get("currentPrice")),
-                currency=item.get("currency") or item.get("faceunit"),
+            qty = _to_float(_pick(item, "quantity", "qty", "balance")) or 0.0
+            self.db.add(
+                Position(
+                    user_id=user.id,
+                    account=_pick(item, "account", "agreementNumber", "accountNumber"),
+                    ticker=str(ticker),
+                    isin=_pick(item, "isin", "ISIN"),
+                    class_code=_pick(item, "classCode", "class_code"),
+                    exchange=_pick(item, "exchange"),
+                    instrument_type=_pick(item, "instrumentType", "type", "upperType"),
+                    quantity=qty,
+                    average_price=_to_float(_pick(item, "averagePrice", "balancePrice", "avgPrice")),
+                    current_price=_to_float(_pick(item, "currentPrice", "price")),
+                    currency=_pick(item, "currency", "faceunit"),
+                )
             )
-            self.db.add(pos)
-            positions.append(pos)
+            count += 1
+        return count
 
-        await self.db.commit()
-        return {"positions": len(positions), "limits": limits, "raw_count": len(portfolio)}
+    async def _existing_external_ids(self, user: User) -> set[str]:
+        res = await self.db.execute(
+            select(Transaction.external_id).where(
+                Transaction.user_id == user.id, Transaction.external_id.is_not(None)
+            )
+        )
+        return {str(r[0]) for r in res.all() if r[0]}
+
+    async def _save_trades(self, user: User, rows: list[dict[str, Any]]) -> dict[str, int]:
+        existing = await self._existing_external_ids(user)
+        created = skipped = 0
+        for item in rows:
+            num = _pick(item, "tradeNum", "tradeNumber", "tradeNo", "id", "number")
+            ticker = _pick(item, "ticker", "security", "symbol", "secid", "baseAssetTicker")
+            occurred = _to_dt(_pick(item, "tradeDate", "tradeDateTime", "date", "dateTime", "created"))
+            amount = _to_float(_pick(item, "amount", "value", "total", "sum"))
+            price = _to_float(_pick(item, "price", "tradePrice"))
+            qty = _to_float(_pick(item, "quantity", "volume", "qty", "faceValue"))
+            ext = str(num) if num else _fallback_ext("trade", ticker, occurred, amount)
+            if ext in existing:
+                skipped += 1
+                continue
+            side = str(_pick(item, "side", "direction", "tradeType", "action") or "")
+            created += 1
+            existing.add(ext)
+            self.db.add(
+                Transaction(
+                    user_id=user.id,
+                    external_id=ext,
+                    kind="trade",
+                    operation_type=side or None,
+                    ticker=str(ticker) if ticker else None,
+                    isin=_pick(item, "isin", "ISIN", "securityIsin"),
+                    quantity=qty,
+                    amount=amount if amount is not None else (
+                        round(price * qty, 2) if (price is not None and qty is not None) else None
+                    ),
+                    currency=_pick(item, "currency"),
+                    occurred_at=occurred,
+                    description=f"{side or 'trade'} {ticker or ''} {qty or ''} @ {price or ''}".strip(),
+                    raw_json=_safe_json(item),
+                )
+            )
+        return {"created": created, "skipped": skipped, "total": len(rows)}
+
+    async def _save_operations(self, user: User, rows: list[dict[str, Any]]) -> dict[str, int]:
+        existing = await self._existing_external_ids(user)
+        created = skipped = 0
+        for item in rows:
+            op_type = str(_pick(item, "operationType", "type", "operation", "name") or "")
+            lower = op_type.lower()
+            # пропускаем чисто биржевые сделки в операциях — их пишут trades
+            if any(x in lower for x in ("buy", "sell", "trade", "покупка", "продажа")):
+                continue
+            oid = _pick(item, "id", "operationId", "operationNum", "number")
+            ticker = _pick(item, "ticker", "security", "symbol", "secid")
+            occurred = _to_dt(_pick(item, "date", "operationDate", "dateTime", "created", "execDate"))
+            amount = _to_float(_pick(item, "amount", "value", "sum", "payment"))
+            ext = str(oid) if oid else _fallback_ext("op", op_type or ticker, occurred, amount)
+            if ext in existing:
+                skipped += 1
+                continue
+            created += 1
+            existing.add(ext)
+            self.db.add(
+                Transaction(
+                    user_id=user.id,
+                    external_id=ext,
+                    kind=_kind_from_operation(op_type),
+                    operation_type=op_type or None,
+                    ticker=str(ticker) if ticker else None,
+                    isin=_pick(item, "isin", "ISIN", "securityIsin"),
+                    quantity=_to_float(_pick(item, "quantity", "faceValue", "qty")),
+                    amount=amount,
+                    currency=_pick(item, "currency"),
+                    occurred_at=occurred,
+                    description=str(_pick(item, "description", "comment", "name") or op_type),
+                    raw_json=_safe_json(item),
+                )
+            )
+        return {"created": created, "skipped": skipped, "total": len(rows)}
 
     async def get_limits(self, user: User) -> dict[str, Any]:
         access = await self._get_access_token(user)
         return await self.client.get_limits(access)
 
+    async def refresh_token(self, user: User) -> None:
+        await self._get_access_token(user)
 
-def _to_float(v: Any) -> Optional[float]:
-    if v is None or v == "":
-        return None
+
+def _fallback_ext(kind: str, a: Any, dt: Optional[datetime], amount: Optional[float]) -> str:
+    import hashlib
+
+    base = f"{kind}|{a}|{dt.isoformat() if dt else ''}|{amount if amount is not None else ''}"
+    return hashlib.sha1(base.encode("utf-8")).hexdigest()[:32]
+
+
+def _safe_json(obj: Any) -> Optional[str]:
     try:
-        return float(v)
+        return json.dumps(obj, ensure_ascii=False, default=str)
     except Exception:
         return None

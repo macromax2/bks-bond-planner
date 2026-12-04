@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from typing import Optional
 from datetime import date, datetime
+from typing import Optional
+
 from sqlalchemy import Boolean, Date, DateTime, Float, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,6 +33,8 @@ class BondMeta(Base):
     ytm: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     duration: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     list_level: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    trades_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # число сделок (ликвидность, MOEX)
+    traded_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # оборот в ₽ (MOEX)
     is_ofz: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     rating: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     raw_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

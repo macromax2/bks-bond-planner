@@ -1,6 +1,7 @@
 from __future__ import annotations
-from datetime import date, timedelta
+
 from collections import defaultdict
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
