@@ -219,7 +219,8 @@ const _snapCache = {};
 
 async function snapGet(file){
   if(_snapCache[file]) return _snapCache[file];
-  const res = await fetch(file);
+  // no-store: снимок обновляется при пересборке Pages, браузер не должен залипать на старом
+  const res = await fetch(file + '?v=' + Date.now(), {cache: 'no-store'});
   if(!res.ok) throw new Error('Нет снимка данных: ' + file);
   _snapCache[file] = await res.json();
   return _snapCache[file];
