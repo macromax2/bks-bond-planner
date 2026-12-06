@@ -107,6 +107,7 @@
         <div class="md:col-span-2">
           <label class="text-xs text-slate-500">Refresh token</label>
           <input id="bksToken" type="password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="refresh token" autocomplete="off" />
+          <div class="mt-1 text-[11px] text-slate-400">Кабинет БКС → Трейд API → токен с правами «чтение». Живёт до 90 дней.</div>
         </div>
         <div class="flex items-end gap-2 md:col-span-3">
           <button id="bksConnectBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white flex-1">Подключить</button>
@@ -381,6 +382,17 @@ async function detectMode(){
   applyStaticUI();
 }
 
+async function errText(resp){
+  const txt = await resp.text();
+  try{
+    const j = JSON.parse(txt);
+    if(j && j.detail){
+      return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+    }
+  }catch(e){ /* не JSON */ }
+  return txt || ('HTTP ' + resp.status);
+}
+
 async function api(path, init={}){
   const url = API_BASE + path;
   let resp = null, netErr = null;
@@ -389,20 +401,21 @@ async function api(path, init={}){
   }catch(e){ netErr = e; }
 
   if(resp && resp.ok) return resp.json();
+  if(resp && resp.status === 401){
+    // истёкшая сессия: не сбрасываем портфель, просто просим войти заново
+    localStorage.removeItem('token');
+    throw new Error('Сессия истекла или токен недействителен. Нажмите «Войти в демо» — портфель сохранится.');
+  }
   // фолбэк на статический снимок — только если сервера нет / страница статическая
   const canFallback = netErr || !resp || [404, 405, 501].includes(resp.status);
   if(!canFallback){
-    const txt = await resp.text();
-    throw new Error(txt || ('HTTP ' + resp.status));
+    throw new Error(await errText(resp));
   }
   try{
     return await staticApi(path, init);
   }catch(e){
     if(netErr) throw new Error('Сервер недоступен: ' + (netErr.message || netErr));
-    if(resp){
-      const txt = await resp.text();
-      throw new Error(txt || ('HTTP ' + resp.status));
-    }
+    if(resp) throw new Error(await errText(resp));
     throw e;
   }
 }
@@ -764,7 +777,8 @@ document.getElementById('bksCheckBtn').onclick = async ()=>{
   if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
   rep.textContent = 'Проверяем токен (запрос лимитов)...';
   try{
-    const st = await refreshBksStatus();
+    // статус запрашиваем напрямую, чтобы показать реальную ошибку (в т.ч. истёкшую сессию)
+    const st = await api('/api/bks/status');
     if(!st || !st.connected){ rep.textContent = 'Токен не подключён: вставьте refresh token и нажмите «Подключить».'; return; }
     const limits = await api('/api/bks/limits');
     let cash = null;
@@ -871,8 +885,8 @@ document.getElementById('saveThreshold').onclick = async ()=>{
 };
 (async function boot(){
   await detectMode();
+  await load();
   await refreshBksStatus();
-  load();
 })();
 </script>
 </body>

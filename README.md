@@ -123,6 +123,19 @@ git add -A && git commit -m "описание" && git push origin main
 - Refresh token БКС хранится только зашифрованно (Fernet по `ENCRYPTION_KEY`), API только на чтение (`trade-api-read`).
 - Перед публичным деплоем смените `SECRET_KEY`/`ENCRYPTION_KEY`, ограничьте CORS и доступ к порту.
 
+## Подключение БКС: если приходит 400
+
+`POST /api/bks/connect` ходит в Keycloak БКС. Ответ `400 Bad Request` означает, что **сам BKS
+отклонил refresh token**, а не ошибку приложения. Наше сообщение об ошибке теперь содержит
+причину из ответа (`invalid_grant` и т.п.) и подсказку:
+
+- `Refresh token истёк …` — получите новый в кабинете БКС (Трейд API), старый уже не обновится;
+- `Похоже, вставлен Bearer-токен (access), а нужен refresh token` — скопирован не тот токен;
+- `Токен выдан для client_id=…, а нужен trade-api-read` — токен от другого приложения;
+- `не похоже на refresh token` — скопирован API-key/пароль вместо JWT.
+
+Токен хранится только зашифрованным; в логи и сообщения он не попадает.
+
 ## GitHub Pages (статическая страница)
 
 Публичная демо-страница: **https://macromax2.github.io/bks-bond-planner/**

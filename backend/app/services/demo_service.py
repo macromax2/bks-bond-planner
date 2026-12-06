@@ -105,14 +105,20 @@ async def ensure_demo_user(db: AsyncSession) -> User:
     return user
 
 
-async def seed_demo_data(db: AsyncSession) -> User:
+async def seed_demo_data(db: AsyncSession, *, reset_positions: bool = False) -> User:
     """Демо-данные: реальные ISIN/тикеры MOEX.
 
     Существующие строки bonds_meta/coupon_schedule не перетираем — там могут лежать
     свежие MOEX-данные после обогащения. Создаём только то, чего нет.
+    Позиции по умолчанию не трогаем: после реального синка БКС их нельзя затирать.
     """
     user = await ensure_demo_user(db)
-    await db.execute(delete(Position).where(Position.user_id == user.id))
+    has_positions = (
+        await db.execute(select(Position.id).where(Position.user_id == user.id).limit(1))
+    ).first() is not None
+    recreate_positions = reset_positions or not has_positions
+    if recreate_positions:
+        await db.execute(delete(Position).where(Position.user_id == user.id))
 
     # подчистить устаревшие фиктивные ISIN
     await db.execute(delete(CouponSchedule).where(CouponSchedule.isin.in_(STALE_DEMO_ISINS)))
@@ -155,15 +161,16 @@ async def seed_demo_data(db: AsyncSession) -> User:
 
     await db.flush()
 
-    for p in DEMO_POSITIONS:
-        row = rows_by_isin.get(p["isin"])
-        current = (row.market_price if row and row.market_price else None) or p["average_price"] * 1.02
-        db.add(Position(
-            user_id=user.id, account="DEMO", ticker=p["ticker"], isin=p["isin"],
-            class_code="TQCB", exchange="MOEX", instrument_type="bond",
-            quantity=p["quantity"], average_price=p["average_price"],
-            current_price=round(current, 2), currency="RUB",
-        ))
+    if recreate_positions:
+        for p in DEMO_POSITIONS:
+            row = rows_by_isin.get(p["isin"])
+            current = (row.market_price if row and row.market_price else None) or p["average_price"] * 1.02
+            db.add(Position(
+                user_id=user.id, account="DEMO", ticker=p["ticker"], isin=p["isin"],
+                class_code="TQCB", exchange="MOEX", instrument_type="bond",
+                quantity=p["quantity"], average_price=p["average_price"],
+                current_price=round(current, 2), currency="RUB",
+            ))
 
     await db.commit()
     return user

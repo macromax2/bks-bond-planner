@@ -8,6 +8,30 @@ import httpx
 from app.core.config import settings
 
 
+def _error_detail(resp: httpx.Response) -> str:
+    """Достаём человекочитаемую причину из ответа BKS/Keycloak."""
+    try:
+        body = resp.json()
+    except Exception:
+        return (resp.text or "").strip()[:300] or "без описания"
+    if isinstance(body, dict):
+        for key in ("error_description", "message", "detail", "error"):
+            value = body.get(key)
+            if value:
+                return str(value)
+        return str(body)[:300]
+    return str(body)[:300]
+
+
+def _raise_for_status(resp: httpx.Response) -> None:
+    if resp.status_code < 400:
+        return
+    detail = _error_detail(resp)
+    if resp.status_code in (401, 403):
+        detail = f"токен БКС отклонён ({resp.status_code}): {detail}"
+    raise ValueError(f"BKS API {resp.status_code}: {detail}")
+
+
 class BksClient:
     def __init__(self, timeout: float = 20.0):
         self.timeout = timeout
@@ -24,7 +48,7 @@ class BksClient:
                 data=data,
                 headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
             )
-            resp.raise_for_status()
+            _raise_for_status(resp)
             return resp.json()
 
     async def get_portfolio(self, access_token: str) -> list[dict[str, Any]]:
@@ -33,7 +57,7 @@ class BksClient:
                 settings.bks_portfolio_url,
                 headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
             )
-            resp.raise_for_status()
+            _raise_for_status(resp)
             data = resp.json()
             return data if isinstance(data, list) else data.get("data", data.get("portfolio", []))
 
@@ -43,7 +67,7 @@ class BksClient:
                 settings.bks_limits_url,
                 headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
             )
-            resp.raise_for_status()
+            _raise_for_status(resp)
             data = resp.json()
             return data if isinstance(data, dict) else {"raw": data}
 
@@ -55,7 +79,7 @@ class BksClient:
                 json=body,
                 headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
             )
-            resp.raise_for_status()
+            _raise_for_status(resp)
             return resp.json()
 
     async def search_trades(self, access_token: str, body: dict[str, Any], page: int = 0, size: int = 50) -> dict[str, Any]:
@@ -66,7 +90,7 @@ class BksClient:
                 json=body,
                 headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
             )
-            resp.raise_for_status()
+            _raise_for_status(resp)
             return resp.json()
 
     @staticmethod

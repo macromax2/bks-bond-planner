@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -98,6 +99,29 @@ def _kind_from_operation(op_type: str) -> str:
     return "other"
 
 
+def token_hint(token: str) -> str:
+    """Подсказка по refresh token без раскрытия самого токена (JWT-claims)."""
+    token = (token or "").strip().strip('"').strip("'")
+    parts = token.split(".")
+    if len(parts) < 2:
+        return "Это не похоже на refresh token: ожидается JWT из кабинета БКС (Трейд API)."
+    try:
+        raw = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(raw.encode()).decode())
+    except Exception:
+        return "Токен не читается как JWT — проверьте, что refresh token скопирован целиком."
+    now = int(datetime.now(timezone.utc).timestamp())
+    exp = payload.get("exp")
+    if isinstance(exp, (int, float)) and exp < now:
+        return f"Refresh token истёк {datetime.fromtimestamp(exp, timezone.utc):%d.%m.%Y} — получите новый в кабинете БКС."
+    azp = payload.get("azp") or payload.get("client_id")
+    if azp and azp not in ("trade-api-read", "trade-api-write"):
+        return f"Токен выдан для client_id={azp}, а нужен trade-api-read."
+    typ = str(payload.get("typ") or "")
+    if typ and typ.lower() != "refresh":
+        return f"Похоже, вставлен {typ}-токен (access), а нужен refresh token."
+    return "Формат токена корректный — возможно, он отозван или скопирован не полностью."
+
 class BksService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -105,11 +129,15 @@ class BksService:
 
     # ---------- auth ----------
     async def connect(self, user: User, refresh_token: str) -> dict[str, Any]:
-        token_data = await self.client.exchange_refresh_token(refresh_token)
+        token = (refresh_token or "").strip().strip('"').strip("'")
+        try:
+            token_data = await self.client.exchange_refresh_token(token)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"{e}. {token_hint(token)}") from e
         access = token_data.get("access_token")
         if not access:
             raise ValueError("BKS did not return access_token")
-        user.bks_refresh_token_encrypted = encrypt_secret(refresh_token)
+        user.bks_refresh_token_encrypted = encrypt_secret(token)
         user.bks_access_token_encrypted = encrypt_secret(access)
         user.bks_access_token_expires_at = self.client.access_expiry(token_data.get("expires_in"))
         await self.db.commit()
@@ -126,7 +154,10 @@ class BksService:
             if exp > now:
                 return decrypt_secret(user.bks_access_token_encrypted)
         refresh = decrypt_secret(user.bks_refresh_token_encrypted)
-        token_data = await self.client.exchange_refresh_token(refresh)
+        try:
+            token_data = await self.client.exchange_refresh_token(refresh)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"Не удалось обновить токен БКС: {e}. {token_hint(refresh)}") from e
         access = token_data.get("access_token")
         if not access:
             raise ValueError("BKS did not return access_token")

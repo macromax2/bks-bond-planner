@@ -231,3 +231,57 @@ def test_operation_kinds():
     assert _kind_from_operation("REPAYMENT") == "amortization"
     assert _kind_from_operation("BUY") == "trade"
     assert _kind_from_operation("SOMETHING") == "other"
+
+
+def _fake_jwt(payload: dict) -> str:
+    import base64
+    import json
+
+    def enc(obj: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    return f"{enc({'alg': 'none', 'typ': 'JWT'})}.{enc(payload)}.signature"
+
+
+def test_token_hint_expired():
+    import time
+
+    from app.services.bks_service import token_hint
+
+    hint = token_hint(_fake_jwt({"exp": int(time.time()) - 3600, "typ": "Refresh"}))
+    assert "истёк" in hint
+
+
+def test_token_hint_wrong_type_and_client():
+    import time
+
+    from app.services.bks_service import token_hint
+
+    assert "access" in token_hint(_fake_jwt({"exp": int(time.time()) + 86400, "typ": "Bearer"}))
+    assert "client_id=other-app" in token_hint(
+        _fake_jwt({"exp": int(time.time()) + 86400, "typ": "Refresh", "azp": "other-app"})
+    )
+    assert "корректный" in token_hint(_fake_jwt({"exp": int(time.time()) + 86400, "typ": "Refresh"}))
+    assert "не похоже" in token_hint("not-a-jwt")
+
+
+def test_error_detail_parses_keycloak_body():
+    from app.integrations.bks_client import _error_detail
+
+    class Resp:
+        status_code = 400
+        text = "<html>bad request</html>"
+
+        def json(self):
+            return {"error": "invalid_grant", "error_description": "Invalid refresh token"}
+
+    assert _error_detail(Resp()) == "Invalid refresh token"
+
+    class PlainResp:
+        status_code = 500
+        text = "oops"
+
+        def json(self):
+            raise ValueError("not json")
+
+    assert _error_detail(PlainResp()) == "oops"
