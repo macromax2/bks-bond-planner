@@ -28,8 +28,8 @@ def _rows(payload: Any) -> list[dict[str, Any]]:
             v = payload.get(k)
             if isinstance(v, list):
                 return [r for r in v if isinstance(r, dict)]
-        for k in ("page", "result", "payload", "body"):
-            v = payload.get(k)
+        # вложенные объекты: {"data": {"items": [...]}} и т.п.
+        for v in payload.values():
             if isinstance(v, dict):
                 inner = _rows(v)
                 if inner:

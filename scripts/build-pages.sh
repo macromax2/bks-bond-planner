@@ -23,6 +23,7 @@ fetch() { # fetch <path> <file>
 
 fetch "/api/dashboard/summary"                       summary.json
 fetch "/api/dashboard/calendar?months=12"           calendar.json
+fetch "/api/dashboard/calendar/weeks?weeks=52"    calendar_weeks.json
 fetch "/api/advisor/recommendations"                advisor.json
 fetch "/api/settings"                                settings.json
 fetch "/api/advisor/plan?target_monthly_coupon=50000&horizon_months=12&monthly_contribution=15000&assumed_ytm=14" plan.json

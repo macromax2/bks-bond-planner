@@ -132,3 +132,19 @@ def test_bks_status(client: TestClient, auth: dict[str, str]):
     r = client.get("/api/bks/status", headers=auth)
     assert r.status_code == 200
     assert r.json()["connected"] is False
+
+
+def test_calendar_weeks_52(client: TestClient, auth: dict[str, str]):
+    r = client.get("/api/dashboard/calendar/weeks?weeks=52", headers=auth)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["weeks_count"] == 52
+    assert len(data["weeks"]) == 52
+    assert data["weeks"][0]["label"]
+    assert all(w["start"] <= w["end"] for w in data["weeks"])
+
+    paid = [w for w in data["weeks"] if w["has_payment"]]
+    assert paid, "в демо-портфеле должны быть купоны в ближайшие 52 недели"
+    assert data["payment_weeks"] == len(paid)
+    assert abs(sum(w["amount"] for w in data["weeks"]) - data["total"]) < 0.01
+    assert all(i["amount"] > 0 for w in paid for i in w["items"])

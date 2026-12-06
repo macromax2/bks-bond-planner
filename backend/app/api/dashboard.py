@@ -229,3 +229,77 @@ async def calendar(months: int = 12, db: AsyncSession = Depends(get_db), user: U
             "items": data["items"],
         })
     return {"months": result}
+
+
+@router.get("/calendar/weeks")
+async def calendar_weeks(
+    weeks: int = 52,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """52-недельный календарь купонов: недели от текущей (пн–вс)."""
+    pos_res = await db.execute(select(Position).where(Position.user_id == user.id))
+    positions = pos_res.scalars().all()
+    qty_by_isin = defaultdict(float)
+    for p in positions:
+        if p.isin:
+            qty_by_isin[p.isin] += p.quantity
+    isins = list(qty_by_isin.keys())
+
+    today = date.today()
+    n = max(1, min(int(weeks), 53))
+    start = today - timedelta(days=today.weekday())  # понедельник текущей недели
+    end = start + timedelta(days=7 * n - 1)
+
+    if not isins:
+        return {"weeks": [], "from": start.isoformat(), "to": end.isoformat(),
+                "total": 0.0, "payment_weeks": 0, "weeks_count": n}
+
+    cs_res = await db.execute(
+        select(CouponSchedule, BondMeta)
+        .join(BondMeta, BondMeta.isin == CouponSchedule.isin)
+        .where(
+            CouponSchedule.isin.in_(isins),
+            CouponSchedule.coupon_date >= today,
+            CouponSchedule.coupon_date <= end,
+        )
+        .order_by(CouponSchedule.coupon_date.asc())
+    )
+
+    week_map = defaultdict(lambda: {"amount": 0.0, "items": []})
+    for cs, mrow in cs_res.all():
+        idx = (cs.coupon_date - start).days // 7
+        amount = (cs.value_rub or cs.value or 0) * qty_by_isin.get(cs.isin, 0)
+        week_map[idx]["amount"] += amount
+        week_map[idx]["items"].append({
+            "date": cs.coupon_date.isoformat(),
+            "ticker": mrow.secid or mrow.isin,
+            "name": mrow.shortname,
+            "amount": round(amount, 2),
+        })
+
+    result = []
+    for i in range(n):
+        ws = start + timedelta(days=7 * i)
+        we = ws + timedelta(days=6)
+        data = week_map.get(i, {"amount": 0.0, "items": []})
+        iso_year, iso_week, _ = ws.isocalendar()
+        result.append({
+            "key": f"{iso_year}-W{iso_week:02d}",
+            "label": f"{ws.strftime('%d.%m')} – {we.strftime('%d.%m')}",
+            "start": ws.isoformat(),
+            "end": we.isoformat(),
+            "amount": round(data["amount"], 2),
+            "has_payment": data["amount"] > 0,
+            "items": data["items"],
+        })
+
+    total = round(sum(w["amount"] for w in result), 2)
+    return {
+        "weeks": result,
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "total": total,
+        "payment_weeks": sum(1 for w in result if w["has_payment"]),
+        "weeks_count": n,
+    }

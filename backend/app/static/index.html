@@ -81,11 +81,16 @@
         <div id="radar" class="space-y-2 text-sm"></div>
       </div>
       <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-4 flex items-center justify-between">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-medium">Купонный календарь</h2>
-          <div class="text-xs text-slate-500">по месяцам</div>
+          <div class="flex items-center gap-1 text-xs">
+            <button id="calMonthsBtn" class="rounded-lg bg-slate-900 px-3 py-1.5 text-white">Месяцы</button>
+            <button id="calWeeksBtn" class="rounded-lg border border-slate-300 px-3 py-1.5">52 недели</button>
+          </div>
         </div>
         <div id="calendar" class="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm"></div>
+        <div id="weeksSummary" class="mb-3 hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600"></div>
+        <div id="calendarWeeks" class="hidden grid-cols-2 gap-2 text-sm sm:grid-cols-3 md:grid-cols-4"></div>
       </div>
     </div>
   </div>
@@ -98,17 +103,18 @@
         </div>
         <div id="bksStatus" class="text-sm text-slate-500">Статус: не подключено</div>
       </div>
-      <div class="grid gap-3 md:grid-cols-4 mb-3">
+      <div class="grid gap-3 md:grid-cols-6 mb-3">
         <div class="md:col-span-2">
           <label class="text-xs text-slate-500">Refresh token</label>
           <input id="bksToken" type="password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="refresh token" autocomplete="off" />
         </div>
-        <div class="flex items-end gap-2">
+        <div class="flex items-end gap-2 md:col-span-3">
           <button id="bksConnectBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white flex-1">Подключить</button>
           <button id="bksSyncBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm flex-1">Синк</button>
+          <button id="bksCheckBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm flex-1">Проверить</button>
         </div>
-        <div class="flex items-end">
-          <button id="bksEnrichBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm w-full">Обновить MOEX</button>
+        <div class="flex items-end md:col-span-1">
+          <button id="bksEnrichBtn" class="rounded-xl border border-slate-300 px-3 py-2 text-sm w-full">Обновить MOEX</button>
         </div>
       </div>
       <div id="bksReport" class="text-xs text-slate-500"></div>
@@ -199,6 +205,9 @@ let summaryData = null;
 let chartIssuer=null;
 let chartCoupon=null;
 let lastAdvisorData=null;
+let calendarMonths=null;
+let calendarWeeks=null;
+let calendarView='months';
 function setStatus(msg, isErr=false){ const e=document.getElementById('error'); const s=document.getElementById('status'); if(isErr){e.textContent=msg;e.classList.remove('hidden');s.textContent='';} else {e.classList.add('hidden');s.textContent=msg;} }
 
 /* ---- режим работы: живой бэкенд или статический снимок (GitHub Pages) ---- */
@@ -334,6 +343,7 @@ async function staticApi(path, init){
 
   const file = {
     'dashboard/calendar': 'data/calendar.json',
+    'dashboard/calendar/weeks': 'data/calendar_weeks.json',
   }[key];
   if(file) return await snapGet(file);
   throw new Error('Статический режим: нет данных для ' + path);
@@ -348,7 +358,7 @@ function applyStaticUI(){
       ' Живой бэкенд: добавьте к адресу страницы ?api=http://<адрес>:8010';
   }).catch(()=>{ banner.textContent = base; });
   banner.classList.remove('hidden');
-  ['bksToken','bksConnectBtn','bksSyncBtn','bksEnrichBtn'].forEach(id=>{
+  ['bksToken','bksConnectBtn','bksSyncBtn','bksCheckBtn','bksEnrichBtn'].forEach(id=>{
     const el = document.getElementById(id);
     if(el){ el.disabled = true; el.classList.add('opacity-50','cursor-not-allowed'); }
   });
@@ -411,7 +421,10 @@ async function load(){
   try {
     const [s, c] = await Promise.all([api('/api/dashboard/summary'), api('/api/dashboard/calendar?months=12')]);
     summaryData = s;
-    renderSummary(s); renderCalendar(c.months||[]); setStatus('Данные загружены.');
+    calendarMonths = c.months||[];
+    renderSummary(s);
+    if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
+    setStatus('Данные загружены.');
   } catch(e){ setStatus(e.message, true); }
 }
 
@@ -560,6 +573,72 @@ function toggleMonth(idx){
   c.classList.toggle('rotate-180');
 }
 
+/* ---- 52-недельный календарь ---- */
+function setCalendarView(view){
+  calendarView = view;
+  const monthsBtn = document.getElementById('calMonthsBtn');
+  const weeksBtn = document.getElementById('calWeeksBtn');
+  monthsBtn.className = 'rounded-lg px-3 py-1.5 ' + (view==='months' ? 'bg-slate-900 text-white' : 'border border-slate-300');
+  weeksBtn.className = 'rounded-lg px-3 py-1.5 ' + (view==='weeks' ? 'bg-slate-900 text-white' : 'border border-slate-300');
+  document.getElementById('calendar').classList.toggle('hidden', view!=='months');
+  document.getElementById('weeksSummary').classList.toggle('hidden', view!=='weeks');
+  const grid = document.getElementById('calendarWeeks');
+  grid.classList.toggle('hidden', view!=='weeks');
+  grid.classList.toggle('grid', view==='weeks');
+  if(view==='weeks'){ loadWeeks(); }
+}
+
+async function loadWeeks(){
+  const grid = document.getElementById('calendarWeeks');
+  try{
+    if(!calendarWeeks){
+      grid.innerHTML = '<div class="col-span-full text-slate-500 py-2">Загрузка недель...</div>';
+      calendarWeeks = await api('/api/dashboard/calendar/weeks?weeks=52');
+    }
+    renderWeeks(calendarWeeks);
+  }catch(e){ grid.innerHTML = `<div class="col-span-full text-red-600 py-2">${e.message}</div>`; }
+}
+
+function renderWeeks(data){
+  const weeks = data.weeks||[];
+  const total = weeks.reduce((a,w)=>a+(w.has_payment?(w.amount||0):0),0);
+  const pay = weeks.filter(w=>w.has_payment).length;
+  document.getElementById('weeksSummary').innerHTML =
+    `<div class="flex flex-wrap justify-between gap-2"><span>Недели: ${weeks.length} (${data.from||''} – ${data.to||''})</span>` +
+    `<span class="font-medium text-slate-800">выплат: ${pay} · сумма: ${fmtRub0(total)}</span></div>` +
+    `<div class="mt-1 text-slate-400">Клик по неделе с выплатой — раскрыть бумаги.</div>`;
+  document.getElementById('calendarWeeks').innerHTML = weeks.map((w, idx)=>{
+    const has = w.has_payment;
+    const cls = has ? 'border-emerald-200 bg-emerald-50 hover:border-emerald-400 cursor-pointer' : 'border-slate-200 bg-white';
+    return `<button ${has?`onclick="openWeek(${idx})"`:''} class="rounded-xl border ${cls} p-2 text-left">
+      <div class="text-[11px] text-slate-500">${w.label}</div>
+      <div class="text-sm font-semibold ${has?'text-emerald-700':'text-slate-300'}">${has?fmtRub0(w.amount):'—'}</div>
+      ${has?`<div class="text-[10px] text-slate-500">${w.items.length} выпл.</div>`:''}
+    </button>`;
+  }).join('');
+}
+
+function openWeek(idx){
+  const w = (calendarWeeks?.weeks||[])[idx];
+  if(!w) return;
+  document.getElementById('modalTitle').textContent = `Неделя ${w.label}`;
+  document.getElementById('modalSub').textContent = `Купонные выплаты: ${fmtRub0(w.amount)}`;
+  const rows = (w.items||[]).map(i=>`
+    <tr class="border-t border-slate-100">
+      <td class="px-3 py-2">${i.date}</td>
+      <td class="px-3 py-2">${i.name||i.ticker}<div class="text-xs text-slate-400">${i.ticker||''}</div></td>
+      <td class="px-3 py-2 text-right font-medium">${fmtRub0(i.amount)}</td>
+    </tr>`).join('');
+  document.getElementById('modalBody').innerHTML = rows
+    ? `<div class="overflow-x-auto"><table class="min-w-full text-sm"><thead><tr class="text-left text-slate-500"><th class="px-3 py-2 font-medium">Дата</th><th class="px-3 py-2 font-medium">Бумага</th><th class="px-3 py-2 font-medium text-right">Сумма</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<div class="text-slate-500">Нет выплат в эту неделю.</div>';
+  const m = document.getElementById('modal');
+  m.classList.remove('hidden'); m.classList.add('flex');
+}
+
+document.getElementById('calMonthsBtn').onclick = ()=> setCalendarView('months');
+document.getElementById('calWeeksBtn').onclick = ()=> setCalendarView('weeks');
+
 document.getElementById('demoBtn').onclick = async ()=>{ try{ setStatus('Входим в демо...'); const r=await api('/api/demo/login',{method:'POST'}); localStorage.setItem('token',r.access_token); await load(); }catch(e){ setStatus(e.message,true);} };
 document.getElementById('refreshBtn').onclick = load;
 document.getElementById('logoutBtn').onclick = ()=>{ localStorage.removeItem('token'); summaryData=null; document.getElementById('cards').innerHTML=''; document.getElementById('issuers').innerHTML='Нет данных'; document.getElementById('calendar').innerHTML=''; document.getElementById('radar').innerHTML=''; document.getElementById('ladderOut').innerHTML=''; document.getElementById('ladderStatus').textContent='Загрузка...'; document.getElementById('ladderIssuerTargets').innerHTML=''; document.getElementById('goalResult').innerHTML=''; document.getElementById('ladderPanel').classList.add('hidden'); document.getElementById('goalPanel').classList.add('hidden'); if(chartIssuer){chartIssuer.destroy();chartIssuer=null;} if(chartCoupon){chartCoupon.destroy();chartCoupon=null;} setStatus('Сессия очищена.'); };
@@ -677,6 +756,29 @@ document.getElementById('bksSyncBtn').onclick = async ()=>{
     await refreshBksStatus();
     if(r.positions) await load();
   }catch(e){ rep.textContent = 'Ошибка синка: ' + e.message; }
+};
+
+document.getElementById('bksCheckBtn').onclick = async ()=>{
+  const rep = document.getElementById('bksReport');
+  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
+  rep.textContent = 'Проверяем токен (запрос лимитов)...';
+  try{
+    const st = await refreshBksStatus();
+    if(!st || !st.connected){ rep.textContent = 'Токен не подключён: вставьте refresh token и нажмите «Подключить».'; return; }
+    const limits = await api('/api/bks/limits');
+    let cash = null;
+    const walk = (o, depth) => {
+      if(!o || typeof o !== 'object' || cash != null || depth > 4) return;
+      for(const k of Object.keys(o)){
+        const v = o[k];
+        if(cash == null && /cash|money|available/i.test(k) && typeof v === 'number'){ cash = v; return; }
+        if(v && typeof v === 'object') walk(v, depth+1);
+        if(cash != null) return;
+      }
+    };
+    walk(limits, 0);
+    rep.textContent = 'Токен рабочий, доступ к API БКС есть.' + (cash != null ? ` Свободные средства: ${fmtRub0(cash)}.` : '');
+  }catch(e){ rep.textContent = 'Проверка не прошла: ' + e.message; }
 };
 
 document.getElementById('bksEnrichBtn').onclick = async ()=>{

@@ -8,6 +8,8 @@
 
 - **FastAPI + SQLite (async) + SQLAlchemy 2**, статика UI отдаётся FastAPI (`/`).
 - **Демо-режим**: `POST /api/demo/login` — реальные ISIN/тикеры MOEX в демо-портфеле.
+- **Дашборд и календарь купонов**: капитал/P&L, структура, радар событий 30 дней;
+  календарь **по месяцам** и **52-недельный** вид (недели пн–вс, клик по неделе — выплаты по бумагам).
 - **Реальный синк БКС** (read-only refresh token):
   - `POST /api/bks/connect` — обмен refresh token → access token (хранение зашифровано);
   - `POST /api/bks/sync` — `portfolio` + `limits` → `positions`, `trades` + `operations` → `transactions`
@@ -50,7 +52,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8010
 
 ```bash
 cd backend && source .venv/bin/activate
-python -m pytest tests -q     # 22 теста: API, советник, MOEX, alembic
+python -m pytest tests -q     # 30 тестов: API, советник, MOEX, BKS-синк, alembic
 ruff check app tests          # стиль/ошибки
 
 # миграции
@@ -107,7 +109,8 @@ git add -A && git commit -m "описание" && git push origin main
 - `GET /api/health`
 - `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
 - `POST /api/demo/login`
-- `GET /api/dashboard/summary`, `GET /api/dashboard/calendar?months=12`
+- `GET /api/dashboard/summary`, `GET /api/dashboard/calendar?months=12`,
+  `GET /api/dashboard/calendar/weeks?weeks=52`
 - `GET /api/portfolio/positions`, `GET /api/portfolio/transactions?kind=`, `POST /api/portfolio/enrich`
 - `POST /api/bks/connect`, `GET /api/bks/status`, `POST /api/bks/sync`, `GET /api/bks/limits`
 - `GET/PUT /api/settings`
@@ -143,5 +146,5 @@ git -C pages push -f origin gh-pages   # ветка gh-pages в этом же р
 
 ## План доработок
 
-- 52-недельный календарь купонов (сейчас помесячный), подтягивание live-котировок в UI.
+- Подтягивание live-котировок в UI без ручного обогащения (сейчас — по кнопке/расписанию).
 - PostgreSQL-вариант (`DATABASE_URL=postgresql+asyncpg://...`), Alembic-миграции под него.
