@@ -20,23 +20,46 @@ router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 async def list_positions(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     res = await db.execute(select(Position).where(Position.user_id == user.id).order_by(Position.ticker))
     items = res.scalars().all()
-    return [
-        {
+    isins = [p.isin for p in items if p.isin]
+    meta_res = await db.execute(select(BondMeta).where(BondMeta.isin.in_(isins))) if isins else None
+    metas = {m.isin: m for m in (meta_res.scalars().all() if meta_res else [])}
+
+    def kind_of(p: Position, m: BondMeta | None) -> str:
+        k = (p.instrument_type or "").lower()
+        if any(x in k for x in ("currency", "cash", "money")):
+            return "cash"
+        if any(x in k for x in ("etf", "fund", "pif")):
+            return "etf"
+        if "bond" in k or m is not None or (not k and p.isin):
+            return "bond"
+        return "other"
+
+    out = []
+    for p in items:
+        m = metas.get(p.isin or "")
+        out.append({
             "id": p.id,
             "account": p.account,
             "ticker": p.ticker,
             "isin": p.isin,
+            "name": (m.shortname if m else None) or p.name or p.ticker,
+            "issuer": m.emitent_title if m else None,
             "class_code": p.class_code,
             "exchange": p.exchange,
             "instrument_type": p.instrument_type,
+            "kind": kind_of(p, m),
             "quantity": p.quantity,
             "average_price": p.average_price,
             "current_price": p.current_price,
-            "currency": p.currency,
+            "accrued_income": p.accrued_income,
+            "current_value": p.current_value,
+            "currency": p.currency or "RUB",
+            "next_coupon_date": m.next_coupon_date.isoformat() if (m and m.next_coupon_date) else None,
             "snapshot_at": p.snapshot_at.isoformat() if p.snapshot_at else None,
-        }
-        for p in items
-    ]
+        })
+    order = {"bond": 0, "etf": 1, "cash": 2, "other": 3}
+    out.sort(key=lambda x: (order.get(x["kind"], 9), (x["name"] or "").lower()))
+    return out
 
 
 @router.get("/transactions")
@@ -99,6 +122,8 @@ async def enrich_portfolio(
             m = metas.get(p.isin or "") or metas.get(p.ticker or "")
             if m and m.market_price:
                 p.current_price = m.market_price
+                aci = p.accrued_income if p.accrued_income is not None else (m.aci or 0)
+                p.current_value = round((m.market_price + aci) * (p.quantity or 0), 2)
                 updated += 1
         await db.commit()
         result["positions_price_updated"] = updated

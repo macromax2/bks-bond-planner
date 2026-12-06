@@ -6,7 +6,7 @@ import httpx
 
 from app.core.config import settings
 
-UA = "BKS-Bond-Planner/1.0 (+local demo)"
+UA = "BKS-Bond-Planner/1.0 (local)"
 
 
 class MoexClient:

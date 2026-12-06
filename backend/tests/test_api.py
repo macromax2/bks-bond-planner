@@ -21,7 +21,7 @@ def test_requires_auth(client: TestClient):
         assert r.status_code in (401, 403), f"{path} -> {r.status_code}"
 
 
-def test_demo_login_and_dashboard(client: TestClient, auth: dict[str, str]):
+def test_session_and_dashboard(client: TestClient, auth: dict[str, str]):
     r = client.get("/api/dashboard/summary", headers=auth)
     assert r.status_code == 200, r.text
     data = r.json()
@@ -35,7 +35,7 @@ def test_positions_and_transactions(client: TestClient, auth: dict[str, str]):
     r = client.get("/api/portfolio/positions", headers=auth)
     assert r.status_code == 200
     positions = r.json()
-    assert positions, "демо-портфель должен содержать позиции"
+    assert positions, "тестовый портфель должен содержать позиции"
     assert all(p["current_price"] for p in positions)
 
     r = client.get("/api/portfolio/transactions", headers=auth)
@@ -144,7 +144,7 @@ def test_calendar_weeks_52(client: TestClient, auth: dict[str, str]):
     assert all(w["start"] <= w["end"] for w in data["weeks"])
 
     paid = [w for w in data["weeks"] if w["has_payment"]]
-    assert paid, "в демо-портфеле должны быть купоны в ближайшие 52 недели"
+    assert paid, "в тестовом портфеле должны быть купоны в ближайшие 52 недели"
     assert data["payment_weeks"] == len(paid)
     assert abs(sum(w["amount"] for w in data["weeks"]) - data["total"]) < 0.01
     assert all(i["amount"] > 0 for w in paid for i in w["items"])

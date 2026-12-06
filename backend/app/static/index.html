@@ -3,9 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BKS Bond Planner Demo</title>
+  <title>BKS Портфель</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     body{font-family:Inter,system-ui,-apple-system,sans-serif}
     .modal-bg{background:rgba(15,23,42,.45)}
@@ -13,176 +12,73 @@
 </head>
 <body class="bg-slate-50 text-slate-900">
   <div class="mx-auto max-w-7xl px-4 py-6">
+
     <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
-        <div class="text-2xl font-semibold">BKS Bond Planner</div>
-        <div class="text-sm text-slate-500">Демо-режим: дашборд и купонный календарь</div>
+        <div class="text-2xl font-semibold">BKS Портфель</div>
+        <div class="text-sm text-slate-500">Личный кабинет облигационного портфеля</div>
       </div>
-      <div class="flex gap-2">
-        <button id="demoBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white">Войти в демо</button>
-        <button id="refreshBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm">Обновить</button>
-        <button id="logoutBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm">Выйти</button>
+      <div class="flex items-center gap-2">
+        <button id="refreshBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-white">Обновить</button>
       </div>
     </div>
-    <div id="status" class="mb-4 text-sm text-slate-500"></div>
-    <div id="error" class="mb-4 hidden rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"></div>
+
+    <div id="status" class="mb-3 text-sm text-slate-500"></div>
+    <div id="error" class="mb-3 hidden rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"></div>
     <div id="staticBanner" class="mb-4 hidden rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-800"></div>
 
-    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4 mb-6" id="cards"></div>
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5 mb-6" id="cards"></div>
 
-    <div class="grid gap-4 lg:grid-cols-2 mb-6">
-      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h2 class="font-medium">Эмитенты</h2>
-            <div class="text-xs text-slate-400">наведите или нажмите</div>
-          </div>
-          <div class="flex items-center gap-2 text-xs">
-            <div class="relative group">
-              <span class="inline-flex items-center gap-1 text-slate-500">
-                Порог
-                <button type="button" class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-300 text-[10px] text-slate-500 hover:bg-slate-100">?</button>
-              </span>
-              <div class="pointer-events-none absolute right-0 top-full z-30 mt-1 hidden w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 shadow-lg group-hover:block group-focus-within:block">
-                Максимальная доля одного эмитента в портфеле. Если доля выше порога, эмитент помечается предупреждением и блокируется для рекомендаций (кроме ОФЗ/Минфина).
-              </div>
-            </div>
-            <input id="thresholdInput" type="number" min="1" max="100" step="1" class="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
-            <span class="text-slate-500">%</span>
-            <button id="saveThreshold" class="rounded-lg bg-slate-900 px-2 py-1 text-white">Сохранить</button>
-          </div>
-        </div>
-        <div id="issuers" class="space-y-3 text-sm text-slate-500">Нет данных</div>
-      </div>
-      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 class="mb-4 font-medium">Структура портфеля</h2>
-        <div class="grid gap-6 md:grid-cols-2">
-          <div><div class="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400 text-center">Тип эмитента</div><canvas id="chartIssuer" height="220"></canvas></div>
-          <div><div class="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400 text-center">Тип купона</div><canvas id="chartCoupon" height="220"></canvas></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="grid gap-4 lg:grid-cols-2 mb-6">
-      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-4 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            <h2 class="font-medium">Радар событий (30 дней)</h2>
-            <div class="relative group">
-              <button type="button" class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-300 text-[10px] text-slate-500 hover:bg-slate-100">?</button>
-              <div class="pointer-events-none absolute left-0 top-full z-30 mt-1 hidden w-72 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 shadow-lg group-hover:block group-focus-within:block">
-                <div><span class="font-medium text-slate-800">Оферта</span> — дата, когда эмитент может выкупить облигацию досрочно (или инвестор может предъявить её к выкупу, в зависимости от условий выпуска).</div>
-                <div class="mt-2"><span class="font-medium text-slate-800">Погашение</span> — дата возврата номинала облигации и окончания обращения бумаги.</div>
-              </div>
-            </div>
-          </div>
-          <div class="text-xs text-slate-500">оферты и погашения</div>
-        </div>
-        <div id="radar" class="space-y-2 text-sm"></div>
-      </div>
-      <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-medium">Купонный календарь</h2>
-          <div class="flex items-center gap-1 text-xs">
-            <button id="calMonthsBtn" class="rounded-lg bg-slate-900 px-3 py-1.5 text-white">Месяцы</button>
-            <button id="calWeeksBtn" class="rounded-lg border border-slate-300 px-3 py-1.5">52 недели</button>
-          </div>
-        </div>
-        <div id="calendar" class="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm"></div>
-        <div id="weeksSummary" class="mb-3 hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600"></div>
-        <div id="calendarWeeks" class="hidden grid-cols-2 gap-2 text-sm sm:grid-cols-3 md:grid-cols-4"></div>
-      </div>
-    </div>
-  </div>
-
-    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm mb-6">
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <details id="bksPanel" open class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="font-medium">Подключение БКС</h2>
-          <div class="text-sm text-slate-500 mt-1">Только чтение (refresh token из кабинета брокера). Синк: позиции, лимиты, сделки, операции.</div>
+          <span class="font-medium">Подключение БКС</span>
+          <span class="ml-2 text-xs text-slate-400">Только чтение · Трейд API</span>
         </div>
-        <div id="bksStatus" class="text-sm text-slate-500">Статус: не подключено</div>
-      </div>
-      <div class="grid gap-3 md:grid-cols-6 mb-3">
+        <span id="bksStatus" class="text-sm text-slate-500">Статус: проверяем…</span>
+      </summary>
+      <div class="mt-4 grid gap-3 md:grid-cols-6">
         <div class="md:col-span-2">
           <label class="text-xs text-slate-500">Refresh token</label>
           <input id="bksToken" type="password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="refresh token" autocomplete="off" />
-          <div class="mt-1 text-[11px] text-slate-400">Кабинет БКС → Трейд API → токен с правами «чтение». Живёт до 90 дней.</div>
+          <div class="mt-1 text-[11px] text-slate-400">Кабинет БКС → Трейд API → токен с правами «чтение».</div>
         </div>
         <div class="flex items-end gap-2 md:col-span-3">
-          <button id="bksConnectBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white flex-1">Подключить</button>
-          <button id="bksSyncBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm flex-1">Синк</button>
-          <button id="bksCheckBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm flex-1">Проверить</button>
+          <button id="bksConnectBtn" class="flex-1 rounded-xl bg-slate-900 px-4 py-2 text-sm text-white">Подключить</button>
+          <button id="bksSyncBtn" class="flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm">Синхронизировать</button>
+          <button id="bksCheckBtn" class="flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm">Проверить</button>
         </div>
         <div class="flex items-end md:col-span-1">
-          <button id="bksEnrichBtn" class="rounded-xl border border-slate-300 px-3 py-2 text-sm w-full">Обновить MOEX</button>
+          <button id="bksEnrichBtn" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">MOEX</button>
         </div>
       </div>
-      <div id="bksReport" class="text-xs text-slate-500"></div>
+      <div id="bksReport" class="mt-3 text-xs text-slate-500"></div>
+    </details>
+
+    <div class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-medium">Мой портфель</h2>
+          <div id="portfolioSub" class="text-xs text-slate-400">Позиции БКС</div>
+        </div>
+        <div id="portfolioTotal" class="text-sm text-slate-500"></div>
+      </div>
+      <div id="positions"></div>
     </div>
 
-    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm mb-6">
-      <div class="mb-4">
-        <h2 class="font-medium">Умный советник</h2>
-        <div class="text-sm text-slate-500 mt-1">Выберите стратегию — откроется только она.</div>
-      </div>
-      <div class="grid gap-3 md:grid-cols-2 mb-4">
-        <button id="strategyLadderBtn" class="text-left rounded-xl border border-slate-200 p-4 hover:border-slate-400 transition">
-          <div class="font-medium">Лесенка</div>
-          <div class="text-xs text-slate-500 mt-1">Довести каждую бумагу до целевого количества штук.</div>
-        </button>
-        <button id="strategyGoalBtn" class="text-left rounded-xl border border-slate-200 p-4 hover:border-slate-400 transition">
-          <div class="font-medium">Купонный доход</div>
-          <div class="text-xs text-slate-500 mt-1">Цель по купонному доходу в месяц или в год.</div>
-        </button>
-      </div>
-
-      <div id="ladderPanel" class="hidden rounded-xl border border-slate-200 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div class="font-medium">Стратегия: Лесенка</div>
-          <div class="text-xs text-slate-500">Задайте желаемое количество штук на каждый эмитент</div>
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-medium">Купонный календарь</h2>
+        <div class="flex items-center gap-1 text-xs">
+          <button id="calMonthsBtn" class="rounded-lg bg-slate-900 px-3 py-1.5 text-white">Месяцы</button>
+          <button id="calWeeksBtn" class="rounded-lg border border-slate-300 px-3 py-1.5">52 недели</button>
         </div>
-        <div id="ladderIssuerTargets" class="mb-3"></div>
-        <div class="mb-3">
-          <button id="recalcLadderBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white">Пересчитать лесенку</button>
-        </div>
-        <div id="ladderStatus" class="text-sm text-slate-500">Загрузка...</div>
-        <div id="ladderOut"></div>
       </div>
-
-      <div id="goalPanel" class="hidden rounded-xl border border-slate-200 p-4">
-        <div class="font-medium mb-3">Стратегия: Цель по купонному доходу</div>
-        <div class="grid gap-3 md:grid-cols-5 mb-3">
-          <div>
-            <label class="text-xs text-slate-500">Период</label>
-            <select id="goalPeriod" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
-              <option value="month">В месяц</option>
-              <option value="year">В год</option>
-            </select>
-          </div>
-          <div>
-            <label class="text-xs text-slate-500">Желаемый доход (₽)</label>
-            <input id="goalTarget" type="number" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="50000" />
-          </div>
-          <div>
-            <label class="text-xs text-slate-500">Горизонт (мес.)</label>
-            <input id="goalHorizon" type="number" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" value="12" min="1" max="120" />
-          </div>
-          <div>
-            <label class="text-xs text-slate-500">Взнос в месяц (₽)</label>
-            <input id="goalContribution" type="number" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" value="15000" min="0" />
-          </div>
-          <div>
-            <label class="text-xs text-slate-500">Предп. YTM %</label>
-            <input id="goalYtm" type="number" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" value="14" />
-          </div>
-        </div>
-        <div class="mb-3">
-          <button id="calcGoalBtn" class="rounded-xl bg-slate-900 px-4 py-2 text-sm text-white">Рассчитать план</button>
-        </div>
-        <div id="goalResult" class="text-sm text-slate-700"></div>
-      </div>
+      <div id="calendar" class="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm"></div>
+      <div id="weeksSummary" class="mb-3 hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600"></div>
+      <div id="calendarWeeks" class="hidden grid-cols-2 gap-2 text-sm sm:grid-cols-3 md:grid-cols-4"></div>
     </div>
+  </div>
 
   <div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-bg">
     <div class="max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl bg-white p-6 shadow-xl">
@@ -200,18 +96,23 @@
 <script>
 const fmtRub = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(v);
 const fmtRub0 = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:0}).format(v);
+const fmtNum = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(v);
 const fmtPct = v => v==null ? '—' : `${Number(v).toFixed(2)}%`;
+const fmtDate = iso => { if(!iso) return '—'; const [y,m,d] = String(iso).slice(0,10).split('-'); return `${d}.${m}.${y}`; };
 const token = () => localStorage.getItem('token');
-let summaryData = null;
-let chartIssuer=null;
-let chartCoupon=null;
-let lastAdvisorData=null;
-let calendarMonths=null;
-let calendarWeeks=null;
-let calendarView='months';
-function setStatus(msg, isErr=false){ const e=document.getElementById('error'); const s=document.getElementById('status'); if(isErr){e.textContent=msg;e.classList.remove('hidden');s.textContent='';} else {e.classList.add('hidden');s.textContent=msg;} }
 
-/* ---- режим работы: живой бэкенд или статический снимок (GitHub Pages) ---- */
+let summaryData = null;
+let calendarMonths = null;
+let calendarWeeks = null;
+let calendarView = 'months';
+
+function setStatus(msg, isErr=false){
+  const e=document.getElementById('error'), s=document.getElementById('status');
+  if(isErr){ e.textContent=msg; e.classList.remove('hidden'); s.textContent=''; }
+  else { e.classList.add('hidden'); s.textContent=msg; }
+}
+
+/* ---- живой бэкенд или статический снимок (GitHub Pages) ---- */
 const qsParams = new URLSearchParams(location.search);
 if(qsParams.has('api')) localStorage.setItem('api_base', (qsParams.get('api')||'').trim());
 const API_BASE = (localStorage.getItem('api_base') || '').replace(/\/+$/, '');
@@ -220,154 +121,34 @@ const _snapCache = {};
 
 async function snapGet(file){
   if(_snapCache[file]) return _snapCache[file];
-  // no-store: снимок обновляется при пересборке Pages, браузер не должен залипать на старом
-  const res = await fetch(file + '?v=' + Date.now(), {cache: 'no-store'});
+  const res = await fetch(file + '?v=' + Date.now(), {cache:'no-store'});
   if(!res.ok) throw new Error('Нет снимка данных: ' + file);
   _snapCache[file] = await res.json();
   return _snapCache[file];
 }
 
-function staticOverlay(){
-  try{ return JSON.parse(localStorage.getItem('settings_overlay')||'{}'); }catch(e){ return {}; }
-}
-function saveStaticOverlay(o){ localStorage.setItem('settings_overlay', JSON.stringify(o)); }
-
-async function staticLadder(explicitTargets){
-  const snap = await snapGet('data/advisor.json');
-  const base = JSON.parse(JSON.stringify(snap.ladder || {}));
-  const targets = explicitTargets !== undefined ? explicitTargets : (staticOverlay().ladder_issuer_targets || null);
-  if(!targets) return base;
-  const def = Number(base.default_target_qty || 50);
-  const blocked = new Set(base.blocked_issuers || []);
-  (base.items||[]).forEach(it=>{
-    const has = targets && Object.prototype.hasOwnProperty.call(targets, it.issuer);
-    let t = parseInt(has ? targets[it.issuer] : def, 10);
-    if(isNaN(t)) t = def;
-    t = Math.max(0, Math.min(t, 100000));
-    it.target_qty = t;
-    it.buy_qty = Math.max(0, t - Math.floor(Number(it.current_qty)||0));
-    it.estimated_cost = Math.round(it.buy_qty * ((Number(it.price)||0) + (Number(it.aci)||0)) * 100) / 100;
-    it.blocked_by_issuer = blocked.has(it.issuer);
-    it.can_buy = it.buy_qty > 0 && !it.blocked_by_issuer;
-  });
-  const m = new Map();
-  (base.items||[]).forEach(it=>{
-    let e = m.get(it.issuer);
-    if(!e){ e = {issuer: it.issuer, target_qty: it.target_qty, current_qty: 0, buy_qty: 0, estimated_cost: 0, blocked: blocked.has(it.issuer)}; m.set(it.issuer, e); }
-    e.current_qty += Number(it.current_qty)||0;
-    e.buy_qty += it.buy_qty;
-    e.estimated_cost += it.estimated_cost;
-  });
-  base.issuer_summary = Array.from(m.values())
-    .map(v=>({...v, current_qty: Math.round(v.current_qty*100)/100, estimated_cost: Math.round(v.estimated_cost*100)/100}))
-    .sort((a,b)=>a.issuer.localeCompare(b.issuer,'ru'));
-  base.issuer_targets = Object.fromEntries(base.issuer_summary.map(v=>[v.issuer, v.target_qty]));
-  base.total_estimated_cost = Math.round(base.items.filter(i=>i.can_buy).reduce((a,i)=>a+i.estimated_cost,0)*100)/100;
-  return base;
-}
-
-async function staticPlan(params){
-  const p = JSON.parse(JSON.stringify(await snapGet('data/plan.json')));
-  const target = Number(params.get('target_monthly_coupon')||0);
-  const ytm = Number(params.get('assumed_ytm')||0);
-  const g = p.goal || (p.goal = {});
-  if(target > 0){
-    const snapT = Number(g.target_monthly_coupon)||50000;
-    const k = target / snapT;
-    const current = Number(g.current_monthly_coupon)||0;
-    g.target_monthly_coupon = target;
-    g.gap_monthly_coupon = Math.max(0, target - current);
-    if(ytm > 0){
-      g.assumed_ytm_pct = ytm;
-      g.required_additional_capital = Math.round(g.gap_monthly_coupon * 12 / (ytm/100) * 100) / 100;
-      g.required_total_capital = Math.round(target * 12 / (ytm/100) * 100) / 100;
-    }
-    (p.allocation||[]).forEach(a=>{
-      a.planned_amount = Math.round((Number(a.planned_amount)||0) * k * 100) / 100;
-      if(a.monthly_amount != null) a.monthly_amount = Math.round(Number(a.monthly_amount) * k * 100) / 100;
-    });
-    p.notes = [...(p.notes||[]), 'Статический режим: распределение по бумагам — из снимка данных, суммы масштабированы под указанную цель.'];
-  }
-  return p;
-}
-
-async function staticApi(path, init){
-  const [p, q] = path.split('?');
+async function staticApi(path){
+  const [p] = path.split('?');
   const key = p.replace(/^\/api\//, '');
-  const method = (init.method||'GET').toUpperCase();
   STATIC_MODE = true;
   applyStaticUI();
-
-  if(key === 'demo/login' && method === 'POST') return {access_token: 'static-demo', static: true};
-  if(key === 'bks/status') return {connected: false, static: true};
-  if(key.startsWith('bks/')) throw new Error('Статический режим: подключение и синк БКС доступны только при запущенном бэкенде (см. README).');
-  if(key === 'portfolio/enrich') throw new Error('Статический режим: обогащение MOEX выполняет бэкенд при его запуске.');
-
-  if(key === 'advisor/ladder' && method === 'POST'){
-    const body = init.body ? JSON.parse(init.body) : {};
-    const targets = body.issuer_targets;
-    if(targets){
-      const ov = staticOverlay(); ov.ladder_issuer_targets = targets; saveStaticOverlay(ov);
-      return await staticLadder(targets);
-    }
-    return await staticLadder();
-  }
-
-  if(key === 'settings'){
-    const merged = {...(await snapGet('data/settings.json')), ...staticOverlay()};
-    if(method === 'PUT' || method === 'POST'){
-      const body = init.body ? JSON.parse(init.body) : {};
-      const ov = {...staticOverlay(), ...body};
-      saveStaticOverlay(ov);
-      return {...merged, ...ov};
-    }
-    return merged;
-  }
-
-  if(key === 'dashboard/summary'){
-    const snap = await snapGet('data/summary.json');
-    const ov = staticOverlay();
-    if(ov.max_issuer_share != null) snap.diversification_threshold = ov.max_issuer_share;
-    return snap;
-  }
-
-  if(key === 'advisor/plan') return await staticPlan(new URLSearchParams(q||''));
-  if(key === 'advisor/recommendations'){
-    const snap = await snapGet('data/advisor.json');
-    const ov = staticOverlay();
-    if(ov.max_issuer_share != null && ov.max_issuer_share !== undefined) snap.settings = {...snap.settings, max_issuer_share: ov.max_issuer_share};
-    if(ov.ladder_issuer_targets && Object.keys(ov.ladder_issuer_targets).length){
-      snap.ladder = await staticLadder(ov.ladder_issuer_targets);
-      snap.settings = {...snap.settings, ladder_issuer_targets: ov.ladder_issuer_targets};
-    }
-    return snap;
-  }
-
-  const file = {
-    'dashboard/calendar': 'data/calendar.json',
-    'dashboard/calendar/weeks': 'data/calendar_weeks.json',
-  }[key];
-  if(file) return await snapGet(file);
+  if(key === 'bks/status') return {connected:false, static:true};
+  if(key.startsWith('bks/')) throw new Error('Подключение и синхронизация БКС доступны только при запущенном бэкенде.');
+  if(key === 'portfolio/enrich') throw new Error('Обогащение MOEX выполняет бэкенд.');
+  if(key === 'portfolio/positions') return [];
+  if(key === 'dashboard/summary') return await snapGet('data/summary.json');
+  if(key === 'dashboard/calendar') return await snapGet('data/calendar.json');
+  if(key === 'dashboard/calendar/weeks') return await snapGet('data/calendar_weeks.json');
   throw new Error('Статический режим: нет данных для ' + path);
 }
 
 function applyStaticUI(){
   if(!STATIC_MODE) return;
   const banner = document.getElementById('staticBanner');
-  const base = 'Статический режим (GitHub Pages): показан снимок данных, логика советника считается в браузере.';
-  snapGet('data/meta.json').then(m=>{
-    banner.textContent = base + (m.exported_at ? ` Снимок от ${m.exported_at}.` : '') +
-      ' Живой бэкенд: добавьте к адресу страницы ?api=http://<адрес>:8010';
-  }).catch(()=>{ banner.textContent = base; });
+  const base = 'Статический снимок (GitHub Pages). Для живого портфеля откройте страницу с бэкендом: ?api=http://<адрес>:8010';
+  banner.textContent = base;
   banner.classList.remove('hidden');
-  ['bksToken','bksConnectBtn','bksSyncBtn','bksCheckBtn','bksEnrichBtn'].forEach(id=>{
-    const el = document.getElementById(id);
-    if(el){ el.disabled = true; el.classList.add('opacity-50','cursor-not-allowed'); }
-  });
-  const st = document.getElementById('bksStatus');
-  if(st) st.textContent = 'Статус: статический режим (бэкенд не подключён)';
-  const rep = document.getElementById('bksReport');
-  if(rep) rep.textContent = 'Синк БКС и обогащение MOEX работают только при запущенном бэкенде. Страница с бэкендом: ?api=http://<адрес>:8010';
+  document.getElementById('bksPanel').classList.add('hidden');
 }
 
 async function detectMode(){
@@ -377,23 +158,33 @@ async function detectMode(){
     const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal});
     clearTimeout(t);
     if(r.ok) return;
-  }catch(e){ /* нет сервера */ }
+  }catch(e){ /* сервера нет */ }
   STATIC_MODE = true;
   applyStaticUI();
+}
+
+async function ensureSession(){
+  if(STATIC_MODE) return false;
+  try{
+    const r = await fetch(API_BASE + '/api/auth/session', {method:'POST'});
+    if(!r.ok) return false;
+    const j = await r.json();
+    if(j.access_token){ localStorage.setItem('token', j.access_token); return true; }
+  }catch(e){ /* ignore */ }
+  return false;
 }
 
 async function errText(resp){
   const txt = await resp.text();
   try{
     const j = JSON.parse(txt);
-    if(j && j.detail){
-      return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
-    }
+    if(j && j.detail) return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
   }catch(e){ /* не JSON */ }
   return txt || ('HTTP ' + resp.status);
 }
 
 async function api(path, init={}){
+  if(STATIC_MODE) return staticApi(path);
   const url = API_BASE + path;
   let resp = null, netErr = null;
   try{
@@ -401,21 +192,20 @@ async function api(path, init={}){
   }catch(e){ netErr = e; }
 
   if(resp && resp.ok) return resp.json();
+  if(resp && resp.status === 401 && !init._retried){
+    const ok = await ensureSession();
+    if(ok) return api(path, {...init, _retried:true});
+  }
   if(resp && resp.status === 401){
-    // истёкшая сессия: не сбрасываем портфель, просто просим войти заново
     localStorage.removeItem('token');
-    throw new Error('Сессия истекла или токен недействителен. Нажмите «Войти в демо» — портфель сохранится.');
+    throw new Error('Сессия истекла. Обновите страницу.');
   }
-  // фолбэк на статический снимок — только если сервера нет / страница статическая
-  const canFallback = netErr || !resp || [404, 405, 501].includes(resp.status);
-  if(!canFallback){
-    throw new Error(await errText(resp));
-  }
+  const canFallback = netErr || !resp || [404,405,501].includes(resp.status);
+  if(!canFallback) throw new Error(await errText(resp));
   try{
-    return await staticApi(path, init);
+    return await staticApi(path);
   }catch(e){
     if(netErr) throw new Error('Сервер недоступен: ' + (netErr.message || netErr));
-    if(resp) throw new Error(await errText(resp));
     throw e;
   }
 }
@@ -430,129 +220,102 @@ function card(title, value, hint, help){
 }
 
 async function load(){
-  if(!token()){ setStatus('Нажмите «Войти в демо» для загрузки тестовых данных.'); return; }
-  setStatus('Загрузка...');
-  try {
-    const [s, c] = await Promise.all([api('/api/dashboard/summary'), api('/api/dashboard/calendar?months=12')]);
+  if(!STATIC_MODE && !token()){
+    const ok = await ensureSession();
+    if(!ok){ setStatus('Не удалось открыть сессию. Проверьте, что бэкенд запущен.', true); return; }
+  }
+  setStatus('Загрузка…');
+  try{
+    const requests = [api('/api/dashboard/summary')];
+    if(!STATIC_MODE) requests.push(api('/api/portfolio/positions'));
+    const [s, positions] = await Promise.all(requests);
     summaryData = s;
-    calendarMonths = c.months||[];
     renderSummary(s);
+    renderPositions(positions || [], s);
+    calendarMonths = null;
+    calendarWeeks = null;
+    const c = await api('/api/dashboard/calendar?months=12');
+    calendarMonths = c.months || [];
     if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
-    setStatus('Данные загружены.');
-  } catch(e){ setStatus(e.message, true); }
-}
-
-function issuerTooltip(i){
-  const bonds = (i.bonds||[]).map(b => `${b.name} (${b.ticker}) · ${b.quantity} шт`).join('\n');
-  return bonds || 'Нет бумаг';
-}
-
-function renderCharts(s){
-  const st=s.structure||{};
-  const mk=(id, labels, values, prev)=>{
-    const ctx=document.getElementById(id); if(!ctx) return prev;
-    if(prev) prev.destroy();
-    return new Chart(ctx,{type:"doughnut",data:{labels,datasets:[{data:values,backgroundColor:["#0f172a","#38bdf8","#10b981","#f59e0b"],borderWidth:0}]},options:{plugins:{legend:{position:"bottom"}},cutout:"62%"}});
-  };
-  chartIssuer = mk("chartIssuer", ["ОФЗ","Корпоративные"], [st.ofz||0, st.corporate||0], chartIssuer);
-  chartCoupon = mk("chartCoupon", ["Фикс. купон","Флоатер"], [st.fixed||0, st.floater||0], chartCoupon);
-}
-
-function renderRadar(events){
-  const el=document.getElementById("radar");
-  if(!events || !events.length){ el.innerHTML='<div class="text-slate-500">Нет оферт/погашений в ближайшие 30 дней.</div>'; return; }
-  el.innerHTML = events.map(e=>{
-    const kind = e.type==="offer" ? ["Оферта","bg-amber-100 text-amber-800"] : ["Погашение","bg-rose-100 text-rose-800"];
-    return `<div class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
-      <div>
-        <div class="font-medium">${e.name||e.ticker} <span class="text-slate-400">(${e.ticker||""})</span></div>
-        <div class="text-xs text-slate-500">${e.issuer||""} · через ${e.days_left} дн.</div>
-      </div>
-      <div class="text-right">
-        <div class="text-xs ${kind[1]} inline-block px-2 py-1 rounded-full">${kind[0]}</div>
-        <div class="text-xs text-slate-500 mt-1">${e.date}</div>
-      </div>
-    </div>`;
-  }).join("");
+    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : 'Данные загружены.');
+  }catch(e){ setStatus(e.message, true); }
 }
 
 function renderSummary(s){
-  const n=s.nearest_payment;
+  const bonds = s.bonds_value ?? s.capital ?? 0;
+  const cash = (typeof s.cash === 'number') ? s.cash : null;
+  const other = (typeof s.other === 'number') ? s.other : 0;
+  const total = (typeof s.total === 'number') ? s.total : bonds + (cash || 0) + other;
+  const n = s.nearest_payment;
+
   document.getElementById('cards').innerHTML = [
-    card('Капитал в облигациях', fmtRub0(s.capital), 'Позиции × (текущая цена + НКД)'),
-    card('Средний купон в месяц', fmtRub0(s.monthly_coupon_avg), 'Годовой купонный поток / 12'),
-    card('Средневзвешенная YTM', fmtPct(s.weighted_ytm), '% годовых', 'YTM (Yield to Maturity) — доходность к погашению: ориентировочная годовая доходность облигации при удержании до погашения, с учётом цены, купонов, НКД и срока.'),
-    card('Ближайшая выплата', n?fmtRub0(n.amount):'—', n?`${n.date} · ${n.ticker}`:'Нет данных'),
+    card('Стоимость облигаций', fmtRub0(bonds), `${s.bonds_count ?? '—'} бумаг · цена + НКД`),
+    card('Купон в месяц', fmtRub0(s.monthly_coupon_avg), 'Оценка по графику купонов'),
+    card('Ближайшая выплата', n ? fmtRub0(n.amount) : '—', n ? `${fmtDate(n.date)} · ${n.name || n.ticker}` : 'Нет данных'),
+    card('Денежные средства', cash==null ? '—' : fmtRub(cash), 'Расчёт T+1 · минус = маржинальный долг', 'Деньги на счёте с учётом расчётов T+1. Отрицательное значение означает, что бумаги куплены с плечом (маржинальный долг).'),
+    card('Итого по счёту', fmtRub(total), 'Облигации + фонды + деньги'),
   ].join('');
-
-  const thr = s.diversification_threshold ?? 0.10;
-  const thrInput = document.getElementById('thresholdInput');
-  if(thrInput && document.activeElement !== thrInput) thrInput.value = Math.round(thr*100);
-
-  document.getElementById('issuers').innerHTML = (s.issuers||[]).map((i, idx) => {
-    const pct=(i.share*100).toFixed(1); const cls=i.alert?'bg-amber-500':'bg-slate-800'; const txt=i.alert?'text-amber-600 font-medium':'';
-    const bondsShort = (i.bonds||[]).map(b=>b.ticker).join(', ');
-    const badge = i.blocked_for_buy ? `<span class="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] text-amber-700">блок в рекомендациях</span>` : '';
-    return `<div class="group relative rounded-xl border border-transparent p-2 hover:border-slate-200 hover:bg-slate-50 cursor-pointer" onclick="openIssuer(${idx})">
-      <div class="mb-1 flex justify-between gap-3">
-        <span class="${txt}">${i.issuer}${badge}</span>
-        <span class="text-slate-500 whitespace-nowrap">${fmtRub0(i.value)} · ${pct}%</span>
-      </div>
-      <div class="h-2 rounded bg-slate-100"><div class="h-2 rounded ${cls}" style="width:${Math.min(pct,100)}%"></div></div>
-      <div class="mt-1 text-xs text-slate-400 truncate">${bondsShort}</div>
-      <div class="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-lg group-hover:block whitespace-pre-line">${issuerTooltip(i)}</div>
-    </div>`;
-  }).join('') || '<div class="text-slate-500">Нет данных</div>';
-
-  renderCharts(s);
-  renderRadar(s.events||[]);
 }
 
-function openIssuer(idx){
-  const i = (summaryData?.issuers||[])[idx];
-  if(!i) return;
-  document.getElementById('modalTitle').textContent = i.issuer;
-  document.getElementById('modalSub').textContent = `${fmtRub0(i.value)} · ${(i.share*100).toFixed(2)}% портфеля`;
-  const rows = (i.bonds||[]).map(b => `
-    <tr class="border-t border-slate-100 align-top">
+function renderPositions(list, s){
+  const el = document.getElementById('positions');
+  const total = (typeof s.total === 'number') ? s.total : ((s.bonds_value ?? s.capital ?? 0) + (s.cash || 0) + (s.other || 0));
+  const counts = list.reduce((a,p)=>{ a[p.kind]=(a[p.kind]||0)+1; return a; },{});
+  document.getElementById('portfolioSub').textContent = list.length
+    ? `Облигаций: ${counts.bond||0} · фонды: ${counts.etf||0} · деньги: ${counts.cash||0}`
+    : 'Позиции БКС';
+  document.getElementById('portfolioTotal').textContent = total ? `Итого: ${fmtRub(total)}` : '';
+
+  if(!list.length){
+    el.innerHTML = STATIC_MODE
+      ? '<div class="rounded-xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">В статическом снимке список позиций не сохраняется — доступны сводка и календарь.</div>'
+      : '<div class="rounded-xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">Портфель пуст. Подключите БКС и нажмите «Синхронизировать».</div>';
+    return;
+  }
+
+  const kindLabel = {bond:'Облигация', etf:'Фонд', cash:'Деньги', other:'Прочее'};
+  const kindCls = {bond:'bg-slate-100 text-slate-600', etf:'bg-sky-100 text-sky-700', cash:'bg-emerald-100 text-emerald-700', other:'bg-amber-100 text-amber-700'};
+
+  const rows = list.map(p=>{
+    const isCash = p.kind === 'cash';
+    const value = p.current_value != null ? p.current_value : ((p.current_price || 0) + (p.accrued_income || 0)) * (p.quantity || 0);
+    const share = total ? Math.max(0, Math.min(100, value / total * 100)) : 0;
+    const sub = [p.issuer, p.ticker, p.isin && p.isin !== p.ticker ? p.isin : null].filter(Boolean).join(' · ');
+    return `<tr class="border-t border-slate-100 align-top">
       <td class="px-3 py-3">
-        <div class="font-medium text-slate-900">${b.name || b.ticker}</div>
-        <div class="text-xs text-slate-500">${b.ticker || ''}${b.isin ? ' · ' + b.isin : ''}</div>
+        <div class="font-medium text-slate-900">${p.name || p.ticker}</div>
+        <div class="text-xs text-slate-500">${sub}</div>
       </td>
-      <td class="px-3 py-3 text-right">${b.quantity ?? '—'}</td>
-      <td class="px-3 py-3 text-right">${fmtRub(b.average_price)}</td>
-      <td class="px-3 py-3 text-right">${fmtRub(b.current_price)}</td>
-      <td class="px-3 py-3 text-right">${fmtRub(b.aci)}</td>
-      <td class="px-3 py-3 text-right">${fmtRub0(b.value)}</td>
-      <td class="px-3 py-3 text-right">${fmtPct(b.ytm)}</td>
-      <td class="px-3 py-3 text-right">${b.next_coupon_date || '—'}</td>
-    </tr>`).join('');
-  document.getElementById('modalBody').innerHTML = `
+      <td class="px-3 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${kindCls[p.kind]||kindCls.other}">${kindLabel[p.kind]||kindLabel.other}</span></td>
+      <td class="px-3 py-3 text-right whitespace-nowrap">${isCash ? '—' : fmtNum(p.quantity)}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap">${isCash ? '—' : fmtRub(p.current_price)}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap">${p.kind==='bond' ? fmtRub(p.accrued_income) : '—'}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap font-medium">${fmtRub(value)}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap text-slate-500">${isCash ? '—' : share.toFixed(1) + '%'}</td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `
     <div class="overflow-x-auto">
       <table class="min-w-full text-sm">
         <thead>
           <tr class="text-left text-slate-500">
             <th class="px-3 py-2 font-medium">Бумага</th>
+            <th class="px-3 py-2 font-medium">Тип</th>
             <th class="px-3 py-2 font-medium text-right">Кол-во</th>
-            <th class="px-3 py-2 font-medium text-right">Средняя цена</th>
-            <th class="px-3 py-2 font-medium text-right">Текущая цена</th>
+            <th class="px-3 py-2 font-medium text-right">Цена</th>
             <th class="px-3 py-2 font-medium text-right">НКД</th>
             <th class="px-3 py-2 font-medium text-right">Стоимость</th>
-            <th class="px-3 py-2 font-medium text-right">YTM</th>
-            <th class="px-3 py-2 font-medium text-right">След. купон</th>
+            <th class="px-3 py-2 font-medium text-right">Доля</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <div class="mt-4 text-xs text-slate-500">Средняя цена — средняя цена покупки позиции (учитывает докупки). Стоимость = (текущая цена + НКД) × количество.</div>`;
-  const m = document.getElementById('modal');
-  m.classList.remove('hidden'); m.classList.add('flex');
+    <div class="mt-3 text-xs text-slate-500">Стоимость = цена × количество + НКД (данные БКС, снимок T+1). Денежные средства показаны отдельной строкой; отрицательный остаток — маржинальный долг.</div>`;
 }
-function closeModal(){ const m=document.getElementById('modal'); m.classList.add('hidden'); m.classList.remove('flex'); }
-document.getElementById('modalClose').onclick = closeModal;
-document.getElementById('modal').addEventListener('click', (e)=>{ if(e.target.id==='modal') closeModal(); });
 
+/* ---- купонный календарь ---- */
 function renderCalendar(months){
   const now = new Date();
   const curKey = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
@@ -565,10 +328,10 @@ function renderCalendar(months){
     }).join('');
     const body = items || '<div class="text-slate-400 py-1">Нет выплат</div>';
     return `<div class="rounded-xl border ${cls}">
-      <button onclick="toggleMonth(${idx})" class="w-full p-4 text-left flex items-center justify-between gap-3">
+      <button onclick="toggleMonth(${idx})" class="flex w-full items-center justify-between gap-3 p-4 text-left">
         <div>
           <div class="font-medium">${m.label}</div>
-          <div class="text-xs text-slate-500 mt-0.5">${m.has_payment ? (m.items.length + ' выплат(ы)') : 'нет выплат'}</div>
+          <div class="mt-0.5 text-xs text-slate-500">${m.has_payment ? (m.items.length + ' выплат(ы)') : 'нет выплат'}</div>
         </div>
         <div class="flex items-center gap-3">
           <div class="text-base font-semibold">${fmtRub0(m.amount)}</div>
@@ -579,6 +342,7 @@ function renderCalendar(months){
     </div>`;
   }).join('') || '<div class="text-slate-500">Нет данных</div>';
 }
+
 function toggleMonth(idx){
   const b=document.getElementById('month-body-'+idx);
   const c=document.getElementById('chev-'+idx);
@@ -587,13 +351,10 @@ function toggleMonth(idx){
   c.classList.toggle('rotate-180');
 }
 
-/* ---- 52-недельный календарь ---- */
 function setCalendarView(view){
   calendarView = view;
-  const monthsBtn = document.getElementById('calMonthsBtn');
-  const weeksBtn = document.getElementById('calWeeksBtn');
-  monthsBtn.className = 'rounded-lg px-3 py-1.5 ' + (view==='months' ? 'bg-slate-900 text-white' : 'border border-slate-300');
-  weeksBtn.className = 'rounded-lg px-3 py-1.5 ' + (view==='weeks' ? 'bg-slate-900 text-white' : 'border border-slate-300');
+  document.getElementById('calMonthsBtn').className = 'rounded-lg px-3 py-1.5 ' + (view==='months' ? 'bg-slate-900 text-white' : 'border border-slate-300');
+  document.getElementById('calWeeksBtn').className = 'rounded-lg px-3 py-1.5 ' + (view==='weeks' ? 'bg-slate-900 text-white' : 'border border-slate-300');
   document.getElementById('calendar').classList.toggle('hidden', view!=='months');
   document.getElementById('weeksSummary').classList.toggle('hidden', view!=='weeks');
   const grid = document.getElementById('calendarWeeks');
@@ -606,11 +367,11 @@ async function loadWeeks(){
   const grid = document.getElementById('calendarWeeks');
   try{
     if(!calendarWeeks){
-      grid.innerHTML = '<div class="col-span-full text-slate-500 py-2">Загрузка недель...</div>';
+      grid.innerHTML = '<div class="col-span-full py-2 text-slate-500">Загрузка недель…</div>';
       calendarWeeks = await api('/api/dashboard/calendar/weeks?weeks=52');
     }
     renderWeeks(calendarWeeks);
-  }catch(e){ grid.innerHTML = `<div class="col-span-full text-red-600 py-2">${e.message}</div>`; }
+  }catch(e){ grid.innerHTML = `<div class="col-span-full py-2 text-red-600">${e.message}</div>`; }
 }
 
 function renderWeeks(data){
@@ -618,7 +379,7 @@ function renderWeeks(data){
   const total = weeks.reduce((a,w)=>a+(w.has_payment?(w.amount||0):0),0);
   const pay = weeks.filter(w=>w.has_payment).length;
   document.getElementById('weeksSummary').innerHTML =
-    `<div class="flex flex-wrap justify-between gap-2"><span>Недели: ${weeks.length} (${data.from||''} – ${data.to||''})</span>` +
+    `<div class="flex flex-wrap justify-between gap-2"><span>Недели: ${weeks.length} (${fmtDate(data.from)} – ${fmtDate(data.to)})</span>` +
     `<span class="font-medium text-slate-800">выплат: ${pay} · сумма: ${fmtRub0(total)}</span></div>` +
     `<div class="mt-1 text-slate-400">Клик по неделе с выплатой — раскрыть бумаги.</div>`;
   document.getElementById('calendarWeeks').innerHTML = weeks.map((w, idx)=>{
@@ -639,7 +400,7 @@ function openWeek(idx){
   document.getElementById('modalSub').textContent = `Купонные выплаты: ${fmtRub0(w.amount)}`;
   const rows = (w.items||[]).map(i=>`
     <tr class="border-t border-slate-100">
-      <td class="px-3 py-2">${i.date}</td>
+      <td class="px-3 py-2">${fmtDate(i.date)}</td>
       <td class="px-3 py-2">${i.name||i.ticker}<div class="text-xs text-slate-400">${i.ticker||''}</div></td>
       <td class="px-3 py-2 text-right font-medium">${fmtRub0(i.amount)}</td>
     </tr>`).join('');
@@ -652,86 +413,11 @@ function openWeek(idx){
 
 document.getElementById('calMonthsBtn').onclick = ()=> setCalendarView('months');
 document.getElementById('calWeeksBtn').onclick = ()=> setCalendarView('weeks');
-
-document.getElementById('demoBtn').onclick = async ()=>{ try{ setStatus('Входим в демо...'); const r=await api('/api/demo/login',{method:'POST'}); localStorage.setItem('token',r.access_token); await load(); }catch(e){ setStatus(e.message,true);} };
+document.getElementById('modalClose').onclick = ()=>{ const m=document.getElementById('modal'); m.classList.add('hidden'); m.classList.remove('flex'); };
+document.getElementById('modal').addEventListener('click', (e)=>{ if(e.target.id==='modal'){ e.currentTarget.classList.add('hidden'); e.currentTarget.classList.remove('flex'); } });
 document.getElementById('refreshBtn').onclick = load;
-document.getElementById('logoutBtn').onclick = ()=>{ localStorage.removeItem('token'); summaryData=null; document.getElementById('cards').innerHTML=''; document.getElementById('issuers').innerHTML='Нет данных'; document.getElementById('calendar').innerHTML=''; document.getElementById('radar').innerHTML=''; document.getElementById('ladderOut').innerHTML=''; document.getElementById('ladderStatus').textContent='Загрузка...'; document.getElementById('ladderIssuerTargets').innerHTML=''; document.getElementById('goalResult').innerHTML=''; document.getElementById('ladderPanel').classList.add('hidden'); document.getElementById('goalPanel').classList.add('hidden'); if(chartIssuer){chartIssuer.destroy();chartIssuer=null;} if(chartCoupon){chartCoupon.destroy();chartCoupon=null;} setStatus('Сессия очищена.'); };
-function setActiveStrategy(which){
-  const lb=document.getElementById('strategyLadderBtn');
-  const gb=document.getElementById('strategyGoalBtn');
-  lb.className = 'text-left rounded-xl border p-4 transition ' + (which==='ladder'?'border-slate-900 bg-slate-50':'border-slate-200 hover:border-slate-400');
-  gb.className = 'text-left rounded-xl border p-4 transition ' + (which==='goal'?'border-slate-900 bg-slate-50':'border-slate-200 hover:border-slate-400');
-  document.getElementById('ladderPanel').classList.toggle('hidden', which!=='ladder');
-  document.getElementById('goalPanel').classList.toggle('hidden', which!=='goal');
-}
 
-function renderLadderTargets(ladder){
-  const wrap = document.getElementById('ladderIssuerTargets');
-  const summary = ladder.issuer_summary || [];
-  if(!summary.length){ wrap.innerHTML=''; return; }
-  const totalTarget = summary.reduce((a,i)=>a+(Number(i.target_qty)||0),0);
-  const totalCurrent = summary.reduce((a,i)=>a+Math.min(Number(i.current_qty)||0, Number(i.target_qty)||0),0);
-  const totalPct = totalTarget>0 ? Math.min(100, (totalCurrent/totalTarget*100)) : 0;
-  wrap.innerHTML = `
-    <div class="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-      <div class="flex justify-between text-xs text-slate-600 mb-1"><span>Общий прогресс лесенки</span><span>${totalCurrent.toFixed(0)} / ${totalTarget} шт · ${totalPct.toFixed(0)}%</span></div>
-      <div class="h-2 rounded bg-slate-200"><div class="h-2 rounded bg-emerald-500" style="width:${totalPct}%"></div></div>
-    </div>
-    <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-3">${summary.map(i=>{
-      const tgt = Number(i.target_qty)||0;
-      const cur = Number(i.current_qty)||0;
-      const pct = tgt>0 ? Math.min(100, cur/tgt*100) : 0;
-      return `
-    <label class="rounded-lg border border-slate-200 p-3 text-sm">
-      <div class="flex justify-between gap-2"><div class="text-slate-700 font-medium">${i.issuer}</div><div class="text-xs text-slate-500">${pct.toFixed(0)}%</div></div>
-      <div class="text-xs text-slate-500 mb-1">Сейчас: ${cur} шт · цель: ${tgt} шт · докупить: ${i.buy_qty} шт</div>
-      <div class="h-1.5 rounded bg-slate-100 mb-2"><div class="h-1.5 rounded ${pct>=100?'bg-emerald-500':'bg-sky-500'}" style="width:${pct}%"></div></div>
-      <input data-issuer-target="${i.issuer}" type="number" min="0" step="1" value="${tgt}" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
-    </label>`;
-    }).join('')}</div>`;
-}
-
-function collectIssuerTargets(){
-  const out = {};
-  document.querySelectorAll('[data-issuer-target]').forEach(inp=>{
-    const issuer = inp.getAttribute('data-issuer-target');
-    const v = parseInt(inp.value, 10);
-    if(issuer) out[issuer] = isNaN(v) ? 0 : Math.max(0,v);
-  });
-  return out;
-}
-
-async function loadLadder(issuerTargets=null){
-  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
-  const st = document.getElementById('ladderStatus');
-  const out = document.getElementById('ladderOut');
-  st.textContent = 'Загрузка...'; out.innerHTML='';
-  try{
-    let ladder;
-    if(issuerTargets){
-      const data = await api('/api/advisor/ladder', {method:'POST', body: JSON.stringify({issuer_targets: issuerTargets})});
-      ladder = data;
-    } else {
-      const data = await api('/api/advisor/recommendations');
-      ladder = data.ladder || {};
-    }
-    renderLadderTargets(ladder);
-    st.textContent = `Ориентировочная стоимость докупки: ${fmtRub0(ladder.total_estimated_cost)}`;
-    const rows = (ladder.items||[]).map(i=>`
-      <tr class="border-t border-slate-100">
-        <td class="px-2 py-2">${i.name||i.ticker}<div class="text-xs text-slate-400">${i.ticker||''} · ${i.issuer||''}</div></td>
-        <td class="px-2 py-2 text-right">${i.current_qty}</td>
-        <td class="px-2 py-2 text-right">${i.target_qty}</td>
-        <td class="px-2 py-2 text-right font-medium">${i.buy_qty}</td>
-        <td class="px-2 py-2 text-right">${fmtRub0(i.estimated_cost)}</td>
-        <td class="px-2 py-2 text-right">${i.blocked_by_issuer?'<span class="text-amber-600">блок</span>':(i.buy_qty>0?'<span class="text-emerald-600">можно</span>':'—')}</td>
-      </tr>`).join('');
-    out.innerHTML = `<div class="overflow-x-auto mt-3"><table class="min-w-full text-sm"><thead><tr class="text-slate-500 text-left"><th class="px-2 py-2 font-medium">Бумага</th><th class="px-2 py-2 font-medium text-right">Сейчас</th><th class="px-2 py-2 font-medium text-right">Цель</th><th class="px-2 py-2 font-medium text-right">Докупить</th><th class="px-2 py-2 font-medium text-right">Стоимость</th><th class="px-2 py-2 font-medium text-right">Статус</th></tr></thead><tbody>${rows||'<tr><td class="px-2 py-3 text-slate-400" colspan="6">Нет данных</td></tr>'}</tbody></table></div>
-    <div class="text-xs text-slate-500 mt-2">${(ladder.notes||[]).join(' ')}</div>`;
-  }catch(e){ st.textContent = 'Ошибка: ' + e.message; }
-}
-
-document.getElementById('recalcLadderBtn').onclick = async ()=>{ await loadLadder(collectIssuerTargets()); };
+/* ---- БКС ---- */
 async function refreshBksStatus(){
   try{
     const st = await api('/api/bks/status');
@@ -744,42 +430,38 @@ document.getElementById('bksConnectBtn').onclick = async ()=>{
   const t = document.getElementById('bksToken').value.trim();
   const rep = document.getElementById('bksReport');
   if(!t){ rep.textContent = 'Вставьте refresh token.'; return; }
-  if(!token()){ setStatus('Сначала войдите в демо (токен сессии).', true); return; }
-  rep.textContent = 'Подключаемся...';
+  rep.textContent = 'Подключаемся…';
   try{
     await api('/api/bks/connect', {method:'POST', body: JSON.stringify({refresh_token: t})});
     document.getElementById('bksToken').value = '';
     await refreshBksStatus();
-    rep.textContent = 'Подключено. Теперь нажмите «Синк» для загрузки портфеля.';
+    rep.textContent = 'Подключено. Нажмите «Синхронизировать», чтобы загрузить портфель.';
   }catch(e){ rep.textContent = 'Ошибка подключения: ' + e.message; }
 };
 
 document.getElementById('bksSyncBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
-  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
-  rep.textContent = 'Синхронизация (portfolio/limits/trades/operations)...';
+  rep.textContent = 'Синхронизация портфеля БКС…';
   try{
     const r = await api('/api/bks/sync', {method:'POST'});
     const parts = [];
     if(r.positions!=null) parts.push(`позиций: ${r.positions}`);
-    if(r.trades) parts.push(`сделок: +${r.trades.created} (повт. ${r.trades.skipped})`);
-    if(r.operations) parts.push(`операций: +${r.operations.created} (повт. ${r.operations.skipped})`);
-    if(r.enrichment) parts.push(`MOEX обогащено: ${r.enrichment.enriched?.length ?? 0}, ошибок: ${r.enrichment.failed?.length ?? 0}`);
+    if(r.trades) parts.push(`сделок: +${r.trades.created}`);
+    if(r.operations) parts.push(`операций: +${r.operations.created}`);
+    if(r.enrichment) parts.push(`MOEX: ${r.enrichment.enriched?.length ?? 0}`);
     if(r.errors && r.errors.length) parts.push(`ошибки: ${r.errors.join('; ')}`);
-    rep.textContent = 'Синк готово: ' + parts.join(' · ');
+    rep.textContent = 'Готово: ' + parts.join(' · ');
     await refreshBksStatus();
-    if(r.positions) await load();
-  }catch(e){ rep.textContent = 'Ошибка синка: ' + e.message; }
+    await load();
+  }catch(e){ rep.textContent = 'Ошибка синхронизации: ' + e.message; }
 };
 
 document.getElementById('bksCheckBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
-  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
-  rep.textContent = 'Проверяем токен (запрос лимитов)...';
+  rep.textContent = 'Проверяем токен…';
   try{
-    // статус запрашиваем напрямую, чтобы показать реальную ошибку (в т.ч. истёкшую сессию)
     const st = await api('/api/bks/status');
-    if(!st || !st.connected){ rep.textContent = 'Токен не подключён: вставьте refresh token и нажмите «Подключить».'; return; }
+    if(!st || !st.connected){ rep.textContent = 'Токен не подключён. Вставьте refresh token и нажмите «Подключить».'; return; }
     const limits = await api('/api/bks/limits');
     let cash = null;
     const walk = (o, depth) => {
@@ -798,95 +480,19 @@ document.getElementById('bksCheckBtn').onclick = async ()=>{
 
 document.getElementById('bksEnrichBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
-  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
-  rep.textContent = 'Обновляем котировки и купоны из MOEX ISS...';
+  rep.textContent = 'Обновляем котировки и купоны из MOEX ISS…';
   try{
     const r = await api('/api/portfolio/enrich', {method:'POST'});
     rep.textContent = `MOEX: обновлено ${r.enriched?.length ?? 0}, ошибок ${r.failed?.length ?? 0}` + (r.positions_price_updated!=null?`, цен обновлено: ${r.positions_price_updated}`:'');
-    if(r.enriched?.length) await load();
+    await load();
   }catch(e){ rep.textContent = 'Ошибка MOEX: ' + e.message; }
 };
 
-document.getElementById('strategyLadderBtn').onclick = async ()=>{ setActiveStrategy('ladder'); await loadLadder(); };
-document.getElementById('strategyGoalBtn').onclick = ()=>{ setActiveStrategy('goal'); };
-
-document.getElementById('calcGoalBtn').onclick = async ()=>{
-  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
-  const period = document.getElementById('goalPeriod').value;
-  const rawTarget = Number(document.getElementById('goalTarget').value || 0);
-  const horizonMonths = Math.max(1, Number(document.getElementById('goalHorizon').value || 12));
-  const monthlyContribution = Math.max(0, Number(document.getElementById('goalContribution').value || 0));
-  const ytm = Number(document.getElementById('goalYtm').value || 14);
-  const monthlyTarget = period === 'year' ? rawTarget / 12 : rawTarget;
-  const resBox = document.getElementById('goalResult');
-  resBox.innerHTML = '<div class="text-slate-500">Считаем план...</div>';
-  try{
-    const p = await api(`/api/advisor/plan?target_monthly_coupon=${encodeURIComponent(monthlyTarget)}&assumed_ytm=${encodeURIComponent(ytm)}&horizon_months=${encodeURIComponent(horizonMonths)}&monthly_contribution=${encodeURIComponent(monthlyContribution)}`);
-    const g = p.goal || {};
-    const periodLabel = period === 'year' ? 'в год' : 'в месяц';
-    const shownTarget = period === 'year' ? rawTarget : g.target_monthly_coupon;
-    const current = period === 'year' ? (g.current_monthly_coupon||0)*12 : g.current_monthly_coupon;
-    const gap = period === 'year' ? (g.gap_monthly_coupon||0)*12 : g.gap_monthly_coupon;
-
-    const allocRows = (p.allocation||[]).map(a=>`
-      <tr class="border-t border-slate-100">
-        <td class="px-2 py-2">${a.name||a.ticker}<div class="text-xs text-slate-400">${a.ticker||''} · ${a.issuer||''}</div></td>
-        <td class="px-2 py-2 text-right">${a.share_pct}%</td>
-        <td class="px-2 py-2 text-right">${fmtRub0(a.planned_amount)}</td>
-        <td class="px-2 py-2 text-right">${a.monthly_amount==null?'—':fmtRub0(a.monthly_amount)}</td>
-        <td class="px-2 py-2 text-right">${a.estimated_qty||0}</td>
-      </tr>`).join('');
-
-    const replRows = (p.maturity_replacements||[]).map(r=>`
-      <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs">
-        <div class="font-medium text-amber-900">${r.name||r.ticker} (${r.ticker||''}) — погашение ${r.maturity_date}</div>
-        <div class="text-amber-800 mt-1">${r.action}${r.replacement ? `: <b>${r.replacement.name||r.replacement.ticker}</b> (${r.replacement.ticker||''}, ${r.replacement.issuer||''})` : ' (подберите аналог вручную)'}.</div>
-      </div>`).join('');
-
-    const sched = (p.contribution_schedule||[]);
-    const schedHtml = sched.length ? `<div class="text-xs text-slate-500 mt-2">График взносов: ${sched.length} мес., ~${fmtRub0(p.monthly_contribution)}/мес, до цели ~${p.months_to_goal||'—'} мес.</div>` : `<div class="text-xs text-slate-500 mt-2">Сумма за раз недоступна? Укажите ежемесячный взнос — будет рассчитан график довнесений.</div>`;
-
-    resBox.innerHTML = `
-      <div class="rounded-lg bg-slate-50 border border-slate-200 p-4 mb-4">
-        <div class="grid md:grid-cols-4 gap-3 text-sm">
-          <div><div class="text-slate-500 text-xs">Цель (${periodLabel})</div><div class="font-semibold">${fmtRub0(shownTarget)}</div></div>
-          <div><div class="text-slate-500 text-xs">Текущий средний (${periodLabel})</div><div class="font-semibold">${fmtRub0(current)}</div></div>
-          <div><div class="text-slate-500 text-xs">Недобор (${periodLabel})</div><div class="font-semibold">${fmtRub0(gap)}</div></div>
-          <div><div class="text-slate-500 text-xs">Нужен доп. капитал</div><div class="font-semibold">${fmtRub0(g.required_additional_capital)}</div></div>
-        </div>
-        <div class="text-xs text-slate-500 mt-2">Горизонт: ${p.horizon_months} мес. (до ${p.horizon_end}). ${p.months_to_goal ? `При взносе ${fmtRub0(p.monthly_contribution)}/мес цель по капиталу достигается ориентировочно за ${p.months_to_goal} мес.` : 'Ежемесячный взнос не задан — показан план единовременного распределения.'}</div>
-      </div>
-
-      <div class="rounded-lg border border-slate-200 p-4 mb-4">
-        <div class="font-medium mb-2">Какие эмитенты/бумаги покупать и в каких пропорциях</div>
-        <div class="overflow-x-auto"><table class="min-w-full text-sm"><thead><tr class="text-slate-500 text-left"><th class="px-2 py-2 font-medium">Бумага</th><th class="px-2 py-2 font-medium text-right">Доля</th><th class="px-2 py-2 font-medium text-right">Сумма плана</th><th class="px-2 py-2 font-medium text-right">В месяц</th><th class="px-2 py-2 font-medium text-right">Шт (оценка)</th></tr></thead><tbody>${allocRows||'<tr><td class="px-2 py-3 text-slate-400" colspan="5">Нет кандидатов</td></tr>'}</tbody></table></div>
-        ${schedHtml}
-      </div>
-
-      <div class="rounded-lg border border-slate-200 p-4 mb-4">
-        <div class="font-medium mb-2">Замена бумаг при окончании срока в горизонте</div>
-        <div class="space-y-2">${replRows||'<div class="text-xs text-slate-500">В выбранном горизонте погашений/окончаний сроков в текущем портфеле не найдено.</div>'}</div>
-      </div>
-
-      <div class="text-xs text-slate-500">${(p.notes||[]).join(' ')}</div>`;
-  }catch(e){ resBox.innerHTML = `<div class="text-red-600 text-sm">${e.message}</div>`; }
-};
-
-document.getElementById('saveThreshold').onclick = async ()=>{
-  if(!token()){ setStatus('Сначала войдите в демо.', true); return; }
-  const v = Number(document.getElementById('thresholdInput').value);
-  if(!v || v<1 || v>100){ setStatus('Порог должен быть от 1 до 100%.', true); return; }
-  try{
-    setStatus('Сохраняем порог...');
-    await api('/api/settings', {method:'PUT', body: JSON.stringify({max_issuer_share: v/100})});
-    await load();
-    setStatus('Порог диверсификации сохранён.');
-  }catch(e){ setStatus(e.message, true); }
-};
 (async function boot(){
   await detectMode();
+  if(!STATIC_MODE) await ensureSession();
   await load();
-  await refreshBksStatus();
+  if(!STATIC_MODE) await refreshBksStatus();
 })();
 </script>
 </body>

@@ -26,7 +26,7 @@ def alembic_config(connection=None) -> Config:
 async def stamp_if_unversioned(engine: AsyncEngine) -> bool:
     """Существующая БД (создана create_all) -> проставить alembic_version=head.
 
-    Новые БД создаются через `alembic upgrade head`; старые (демо/прод) — через
+    Новые БД создаются через `alembic upgrade head`; старые (local) — через
     create_all на старте, им нужен только штамп, чтобы будущие миграции применялись.
     """
     def has_version(conn) -> bool:

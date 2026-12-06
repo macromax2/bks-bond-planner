@@ -28,12 +28,12 @@ def client() -> TestClient:
 
 
 @pytest.fixture(scope="session")
-def demo_token(client: TestClient) -> str:
-    r = client.post("/api/demo/login")
+def auth_token(client: TestClient) -> str:
+    r = client.post("/api/auth/session")
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
 
 
 @pytest.fixture(scope="session")
-def auth(demo_token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {demo_token}"}
+def auth(auth_token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {auth_token}"}

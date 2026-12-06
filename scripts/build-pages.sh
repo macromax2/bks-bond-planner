@@ -13,7 +13,7 @@ OUT="$ROOT/pages"
 echo "Снимок данных с $API ..."
 mkdir -p "$OUT/data"
 
-TOKEN=$(curl -sf -X POST "$API/api/demo/login" | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+TOKEN=$(curl -sf -X POST "$API/api/auth/session" | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
 AUTH=(-H "Authorization: Bearer $TOKEN")
 
 fetch() { # fetch <path> <file>
@@ -33,7 +33,7 @@ import json, sys, datetime, pathlib
 out = pathlib.Path(sys.argv[1])
 (out / "data" / "meta.json").write_text(json.dumps({
     "exported_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-    "source": "BKS Bond Planner (демо-данные)",
+    "source": "BKS Bond Planner (снимок данных)",
 }, ensure_ascii=False, indent=2), encoding="utf-8")
 PY
 

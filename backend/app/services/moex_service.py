@@ -393,10 +393,14 @@ async def position_refs(db: AsyncSession, user_id: int) -> list[dict[str, Any]]:
     from app.models.position import Position
 
     res = await db.execute(
-        select(Position.isin, Position.ticker).where(Position.user_id == user_id)
+        select(Position.isin, Position.ticker, Position.instrument_type).where(Position.user_id == user_id)
     )
     out: list[dict[str, Any]] = []
-    for isin, ticker in res.all():
+    for isin, ticker, instrument_type in res.all():
+        kind = (instrument_type or "").lower()
+        # деньги и фонды не обогащаем — это не облигации
+        if any(x in kind for x in ("currency", "cash", "money", "etf", "fund", "pif")):
+            continue
         ref = isin or ticker
         if not ref:
             continue

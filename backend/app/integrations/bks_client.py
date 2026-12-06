@@ -33,7 +33,7 @@ def _raise_for_status(resp: httpx.Response) -> None:
 
 
 class BksClient:
-    def __init__(self, timeout: float = 20.0):
+    def __init__(self, timeout: float = 40.0):
         self.timeout = timeout
 
     async def exchange_refresh_token(self, refresh_token: str) -> dict[str, Any]:

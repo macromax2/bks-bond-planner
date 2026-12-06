@@ -1,9 +1,15 @@
+"""Тестовый портфель и справочники для pytest.
+
+В рабочем приложении не используется: `main.lifespan` вызывает seed только при
+APP_ENV=testing. Данные — реальные ISIN/тикеры MOEX, чтобы проверять обогащение,
+купонный календарь и советник без сети.
+"""
 from __future__ import annotations
 
 import json
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
@@ -12,23 +18,10 @@ from app.models.coupon_schedule import CouponSchedule
 from app.models.position import Position
 from app.models.user import User
 
-DEMO_EMAIL = "demo@bks.local"
-DEMO_PASSWORD = "demo12345"
+SAMPLE_EMAIL = "owner@local"
+SAMPLE_PASSWORD = "local-owner"
 
-# Старые «фиктивные» ISIN, которыми пользовался первый вариант демо — подчищаем.
-STALE_DEMO_ISINS = (
-    "RU000A107T19",
-    "RU000A1068V8",
-    "RU000A1079U2",
-    "RU000A106YF0",
-)
-# Старый «ГазпромК» в демо оказался чужой бумагой (БорецК1Р01) — удаляем только пока
-# у строки фиктивный эмитент из первого варианта сида.
-STALE_RETIRED_ISIN = "RU000A105ZX2"
-STALE_RETIRED_ISSUER = "Газпром капитал"
-
-# Реальные бумаги MOEX (сверено 2026-12-04): тикер == SECID, кроме ОФЗ.
-DEMO_BONDS = [
+SAMPLE_BONDS = [
     dict(
         isin="RU000A1038V6", secid="SU26238RMFS4", shortname="ОФЗ 26238",
         emitent_title="Минфин России", emitent_inn="7710168360",
@@ -71,7 +64,7 @@ DEMO_BONDS = [
     ),
 ]
 
-DEMO_POSITIONS = [
+SAMPLE_POSITIONS = [
     dict(ticker="SU26238RMFS4", isin="RU000A1038V6", quantity=20, average_price=480.0),
     dict(ticker="SU26243RMFS4", isin="RU000A106E90", quantity=10, average_price=830.0),
     dict(ticker="RU000A106AT1", isin="RU000A106AT1", quantity=15, average_price=1000.0),
@@ -80,14 +73,14 @@ DEMO_POSITIONS = [
 ]
 
 
-async def ensure_demo_user(db: AsyncSession) -> User:
-    res = await db.execute(select(User).where(User.email == DEMO_EMAIL))
+async def ensure_sample_user(db: AsyncSession) -> User:
+    res = await db.execute(select(User).where(User.email == SAMPLE_EMAIL))
     user = res.scalar_one_or_none()
     if user:
         return user
     user = User(
-        email=DEMO_EMAIL,
-        password_hash=hash_password(DEMO_PASSWORD),
+        email=SAMPLE_EMAIL,
+        password_hash=hash_password(SAMPLE_PASSWORD),
         is_active=True,
         strategy_settings_json=json.dumps({
             "target_monthly_coupon": 50000,
@@ -105,37 +98,22 @@ async def ensure_demo_user(db: AsyncSession) -> User:
     return user
 
 
-async def seed_demo_data(db: AsyncSession, *, reset_positions: bool = False) -> User:
-    """Демо-данные: реальные ISIN/тикеры MOEX.
+async def seed_sample_data(db: AsyncSession) -> User:
+    """Создать тестовый портфель, если позиций ещё нет.
 
-    Существующие строки bonds_meta/coupon_schedule не перетираем — там могут лежать
-    свежие MOEX-данные после обогащения. Создаём только то, чего нет.
-    Позиции по умолчанию не трогаем: после реального синка БКС их нельзя затирать.
+    Существующие строки bonds_meta/coupon_schedule не перетираем — там могут
+    лежать свежие MOEX-данные. Позиции не трогаем, если они уже есть.
     """
-    user = await ensure_demo_user(db)
+    user = await ensure_sample_user(db)
     has_positions = (
         await db.execute(select(Position.id).where(Position.user_id == user.id).limit(1))
     ).first() is not None
-    recreate_positions = reset_positions or not has_positions
-    if recreate_positions:
-        await db.execute(delete(Position).where(Position.user_id == user.id))
-
-    # подчистить устаревшие фиктивные ISIN
-    await db.execute(delete(CouponSchedule).where(CouponSchedule.isin.in_(STALE_DEMO_ISINS)))
-    await db.execute(delete(BondMeta).where(BondMeta.isin.in_(STALE_DEMO_ISINS)))
-
-    res = await db.execute(select(BondMeta).where(BondMeta.isin == STALE_RETIRED_ISIN))
-    retired = res.scalar_one_or_none()
-    if retired and retired.emitent_title == STALE_RETIRED_ISSUER:
-        await db.execute(delete(CouponSchedule).where(CouponSchedule.isin == STALE_RETIRED_ISIN))
-        await db.execute(delete(BondMeta).where(BondMeta.isin == STALE_RETIRED_ISIN))
 
     rows_by_isin: dict[str, BondMeta] = {}
-    for b in DEMO_BONDS:
+    for b in SAMPLE_BONDS:
         res = await db.execute(select(BondMeta).where(BondMeta.isin == b["isin"]))
         row = res.scalar_one_or_none()
         if row:
-            # демо-идентичность эмитента держим стабильной (цели лесенки привязаны к имени)
             row.emitent_title = b["emitent_title"]
             row.emitent_inn = b["emitent_inn"]
             row.secid = b["secid"]
@@ -148,7 +126,6 @@ async def seed_demo_data(db: AsyncSession, *, reset_positions: bool = False) -> 
         row.updated_at = datetime.now(timezone.utc)
         db.add(row)
         rows_by_isin[b["isin"]] = row
-        # фиктивный график купонов — только для свежесозданной строки
         period = b["coupon_period"] or 91
         value = b["coupon_value"] or 0
         d = b["next_coupon_date"]
@@ -161,16 +138,31 @@ async def seed_demo_data(db: AsyncSession, *, reset_positions: bool = False) -> 
 
     await db.flush()
 
-    if recreate_positions:
-        for p in DEMO_POSITIONS:
+    if not has_positions:
+        for p in SAMPLE_POSITIONS:
             row = rows_by_isin.get(p["isin"])
             current = (row.market_price if row and row.market_price else None) or p["average_price"] * 1.02
+            aci = row.aci if row else 0.0
+            qty = p["quantity"]
             db.add(Position(
-                user_id=user.id, account="DEMO", ticker=p["ticker"], isin=p["isin"],
+                user_id=user.id, account="SAMPLE", ticker=p["ticker"], isin=p["isin"],
                 class_code="TQCB", exchange="MOEX", instrument_type="bond",
-                quantity=p["quantity"], average_price=p["average_price"],
-                current_price=round(current, 2), currency="RUB",
+                name=row.shortname if row else p["ticker"],
+                quantity=qty, average_price=p["average_price"],
+                current_price=round(current, 2), accrued_income=aci,
+                current_value=round((current + (aci or 0)) * qty, 2),
+                currency="RUB",
             ))
 
     await db.commit()
     return user
+
+
+__all__ = [
+    "SAMPLE_BONDS",
+    "SAMPLE_EMAIL",
+    "SAMPLE_PASSWORD",
+    "SAMPLE_POSITIONS",
+    "ensure_sample_user",
+    "seed_sample_data",
+]

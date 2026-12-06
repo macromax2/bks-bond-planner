@@ -66,6 +66,37 @@ def _to_float(v: Any) -> Optional[float]:
         return None
 
 
+TERM_PRIORITY = ("T1", "T2", "T365", "T0")
+
+
+def _is_money_row(item: dict[str, Any]) -> bool:
+    kind = str(_pick(item, "instrumentType", "type", "upperType") or "").lower()
+    return kind in ("currency", "cash", "money", "moneylimit")
+
+
+def _select_term_snapshot(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Из повторов одной бумаги (T0/T1/T2/T365) выбрать один снимок.
+
+    T+1 — ближайший расчёт: бумаги уже зачислены, сделка учтена в деньгах.
+    Такой снимок совпадает с балансом в кабинете БКС.
+    """
+    if len(rows) == 1:
+        return rows[0]
+    by_term: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        term = str(_pick(row, "term", "termType") or "").upper()
+        if term:
+            by_term[term] = row
+    for term in TERM_PRIORITY:
+        if term in by_term:
+            return by_term[term]
+    for row in rows:
+        qty = _to_float(_pick(row, "quantity", "qty", "balance")) or 0.0
+        if qty:
+            return row
+    return rows[0]
+
+
 def _to_dt(v: Any) -> Optional[datetime]:
     if not v:
         return None
@@ -83,6 +114,11 @@ def _to_dt(v: Any) -> Optional[datetime]:
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:
         return None
+
+
+def _err(e: Exception) -> str:
+    """Текст ошибки даже для исключений с пустым str() (например, ReadTimeout)."""
+    return str(e) or e.__class__.__name__
 
 
 def _kind_from_operation(op_type: str) -> str:
@@ -188,13 +224,13 @@ class BksService:
             report["portfolio_raw_count"] = len(portfolio)
         except Exception as e:  # noqa: BLE001
             logger.exception("portfolio sync failed")
-            report["errors"].append(f"portfolio: {e}")
+            report["errors"].append(f"portfolio: {_err(e)}")
 
         try:
             report["limits"] = await self.client.get_limits(access)
         except Exception as e:  # noqa: BLE001
             logger.exception("limits failed")
-            report["errors"].append(f"limits: {e}")
+            report["errors"].append(f"limits: {_err(e)}")
             report["limits"] = None
 
         # BKS требует ISO с миллисекундами и таймзоной: yyyy-MM-dd'T'HH:mm:ss.SSSX
@@ -210,7 +246,7 @@ class BksService:
                 report["trades"] = await self._save_trades(user, _rows(payload))
             except Exception as e:  # noqa: BLE001
                 logger.exception("trades sync failed")
-                report["errors"].append(f"trades: {e}")
+                report["errors"].append(f"trades: {_err(e)}")
 
         # 3) операции (купоны/амортизация/дивиденды) -> transactions
         if include_operations:
@@ -221,7 +257,7 @@ class BksService:
                 report["operations"] = await self._save_operations(user, _rows(payload))
             except Exception as e:  # noqa: BLE001
                 logger.exception("operations sync failed")
-                report["errors"].append(f"operations: {e}")
+                report["errors"].append(f"operations: {_err(e)}")
 
         await self.db.commit()
         report["synced_at"] = datetime.now(timezone.utc).isoformat()
@@ -238,19 +274,42 @@ class BksService:
 
     async def _save_positions(self, user: User, portfolio: list[dict[str, Any]]) -> int:
         await self.db.execute(delete(Position).where(Position.user_id == user.id))
-        count = 0
+
+        # БКС отдаёт одну и ту же бумагу несколько раз — по срокам расчётов
+        # (T0/T1/T2/T365). Это не разные позиции, а снимки одного и того же
+        # счёта на разные даты. Берём один снимок (T+1 — ближайший расчёт),
+        # иначе баланс завышается в 3–4 раза.
+        grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for item in portfolio:
             ticker = _pick(item, "ticker", "symbol", "secid", "baseAssetTicker")
             if not ticker:
                 continue
+            account = str(_pick(item, "account", "agreementNumber", "accountNumber") or "")
+            grouped.setdefault((account, str(ticker)), []).append(item)
+
+        count = 0
+        for (_, ticker), rows in grouped.items():
+            item = _select_term_snapshot(rows)
             qty = _to_float(_pick(item, "quantity", "qty", "balance")) or 0.0
             instrument_type = _pick(item, "instrumentType", "type", "upperType")
+            is_money = _is_money_row(item)
+            current_price = _to_float(_pick(item, "currentPrice", "price"))
+            accrued = _to_float(_pick(item, "accruedIncome")) or 0.0
+            current_value = _to_float(
+                _pick(item, "currentValueRub", "currentValue", "balanceValueRub", "balanceValue")
+            )
+            if current_value is None and current_price is not None:
+                current_value = round((current_price + accrued) * qty, 2)
+            if qty == 0 and not current_value and not is_money:
+                continue
+
             isin = _pick(item, "isin", "ISIN")
             # BKS portfolio не всегда отдаёт ISIN. Для облигаций тикер на MOEX —
             # это ISIN (TQCB) либо SECID (TQOB/ОФЗ); обогащение MOEX ключует
             # bonds_meta тем же значением, поэтому используем тикер как ключ.
             if not isin and instrument_type and "bond" in str(instrument_type).lower():
                 isin = str(ticker)
+
             self.db.add(
                 Position(
                     user_id=user.id,
@@ -260,9 +319,12 @@ class BksService:
                     class_code=_pick(item, "classCode", "class_code"),
                     exchange=_pick(item, "exchange"),
                     instrument_type=instrument_type,
+                    name=_pick(item, "displayName", "name", "shortName"),
                     quantity=qty,
                     average_price=_to_float(_pick(item, "averagePrice", "balancePrice", "avgPrice")),
-                    current_price=_to_float(_pick(item, "currentPrice", "price")),
+                    current_price=current_price,
+                    accrued_income=accrued,
+                    current_value=current_value,
                     currency=_pick(item, "currency", "faceunit"),
                 )
             )
