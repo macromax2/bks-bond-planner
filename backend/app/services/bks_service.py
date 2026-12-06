@@ -197,8 +197,9 @@ class BksService:
             report["errors"].append(f"limits: {e}")
             report["limits"] = None
 
-        start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT00:00:00")
-        end = datetime.now(timezone.utc).strftime("%Y-%m-%dT23:59:59")
+        # BKS требует ISO с миллисекундами и таймзоной: yyyy-MM-dd'T'HH:mm:ss.SSSX
+        start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT00:00:00.000Z")
+        end = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT23:59:59.999Z")
 
         # 2) сделки -> transactions(kind=trade)
         if include_trades:
@@ -243,15 +244,22 @@ class BksService:
             if not ticker:
                 continue
             qty = _to_float(_pick(item, "quantity", "qty", "balance")) or 0.0
+            instrument_type = _pick(item, "instrumentType", "type", "upperType")
+            isin = _pick(item, "isin", "ISIN")
+            # BKS portfolio не всегда отдаёт ISIN. Для облигаций тикер на MOEX —
+            # это ISIN (TQCB) либо SECID (TQOB/ОФЗ); обогащение MOEX ключует
+            # bonds_meta тем же значением, поэтому используем тикер как ключ.
+            if not isin and instrument_type and "bond" in str(instrument_type).lower():
+                isin = str(ticker)
             self.db.add(
                 Position(
                     user_id=user.id,
                     account=_pick(item, "account", "agreementNumber", "accountNumber"),
                     ticker=str(ticker),
-                    isin=_pick(item, "isin", "ISIN"),
+                    isin=isin,
                     class_code=_pick(item, "classCode", "class_code"),
                     exchange=_pick(item, "exchange"),
-                    instrument_type=_pick(item, "instrumentType", "type", "upperType"),
+                    instrument_type=instrument_type,
                     quantity=qty,
                     average_price=_to_float(_pick(item, "averagePrice", "balancePrice", "avgPrice")),
                     current_price=_to_float(_pick(item, "currentPrice", "price")),

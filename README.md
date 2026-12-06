@@ -52,7 +52,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8010
 
 ```bash
 cd backend && source .venv/bin/activate
-python -m pytest tests -q     # 30 тестов: API, советник, MOEX, BKS-синк, alembic
+python -m pytest tests -q     # 37 тестов: API, советник, MOEX, BKS-синк, alembic
 ruff check app tests          # стиль/ошибки
 
 # миграции
@@ -122,6 +122,16 @@ git add -A && git commit -m "описание" && git push origin main
 - Не коммитьте `.env` и БД.
 - Refresh token БКС хранится только зашифрованно (Fernet по `ENCRYPTION_KEY`), API только на чтение (`trade-api-read`).
 - Перед публичным деплоем смените `SECRET_KEY`/`ENCRYPTION_KEY`, ограничьте CORS и доступ к порту.
+
+## Синхронизация БКС: нюансы
+
+- `startDateTime/endDateTime` у BKS требуют формат `yyyy-MM-dd'T'HH:mm:ss.SSSZ`
+  (с миллисекундами и таймзоной) — иначе эндпоинты сделок/операций отдают `422`.
+- Портфель БКС не всегда содержит ISIN. Для облигаций в `positions.isin` подставляется
+  тикер (на MOEX это ISIN для TQCB или SECID для ОФЗ/TQOB) — тем же ключом ключуется
+  обогащение MOEX, поэтому купоны и эмитенты корректно джойнятся.
+- Одна бумага может лежать на нескольких счетах: на витрине эмитентов позиции
+  объединяются по ISIN, чтобы не было дублей тикеров.
 
 ## Подключение БКС: если приходит 400
 

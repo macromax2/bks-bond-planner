@@ -117,6 +117,15 @@ async def summary(db: AsyncSession = Depends(get_db), user: User = Depends(get_c
         share = (val / total_value) if total_value else 0
         is_ofz_issuer = bool(data["is_ofz"]) or name == "Минфин России"
         alert = share > max_issuer_share and not is_ofz_issuer
+        # одна бумага может лежать на нескольких счетах — для витрины объединяем
+        merged: dict[str, dict] = {}
+        for b in data["bonds"]:
+            key = b.get("isin") or b.get("ticker") or ""
+            if key in merged:
+                merged[key]["quantity"] = (merged[key]["quantity"] or 0) + (b["quantity"] or 0)
+                merged[key]["value"] = round(merged[key]["value"] + (b["value"] or 0), 2)
+            else:
+                merged[key] = dict(b)
         item = {
             "issuer": name,
             "value": round(val, 2),
@@ -124,7 +133,7 @@ async def summary(db: AsyncSession = Depends(get_db), user: User = Depends(get_c
             "alert": alert,
             "is_ofz": is_ofz_issuer,
             "blocked_for_buy": alert,
-            "bonds": data["bonds"],
+            "bonds": list(merged.values()),
         }
         issuers.append(item)
         if alert:

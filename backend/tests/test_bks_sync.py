@@ -285,3 +285,61 @@ def test_error_detail_parses_keycloak_body():
             raise ValueError("not json")
 
     assert _error_detail(PlainResp()) == "oops"
+
+
+def test_sync_uses_bks_datetime_format(bks_env):
+    """BKS требует yyyy-MM-dd'T'HH:mm:ss.SSSX для startDateTime/endDateTime (иначе 422)."""
+    import re
+
+    captured: list[dict] = []
+
+    class Capturing(FakeBksClient):
+        async def search_trades(self, access_token, body, page=0, size=50):
+            captured.append(dict(body))
+            return await super().search_trades(access_token, body, page, size)
+
+        async def search_operations(self, access_token, body, page=0, size=50):
+            captured.append(dict(body))
+            return await super().search_operations(access_token, body, page, size)
+
+    async def run():
+        async with bks_env() as s:
+            user = await _user(s)
+            svc = BksService(s)
+            svc.client = Capturing()
+            await svc.connect(user, "refresh-1")
+            await svc.sync_all(user, days=30)
+
+    asyncio.run(run())
+    assert len(captured) == 2
+    pattern = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+    for body in captured:
+        assert pattern.match(body["startDateTime"]), body["startDateTime"]
+        assert pattern.match(body["endDateTime"]), body["endDateTime"]
+
+
+def test_positions_get_isin_fallback_for_bonds(bks_env):
+    """Если BKS не отдал ISIN, у облигаций в positions.isin попадает тикер (ключ обогащения)."""
+
+    class NoIsinClient(FakeBksClient):
+        async def get_portfolio(self, access_token):
+            return [
+                {"ticker": "RU000A10C8C0", "quantity": 3, "instrumentType": "BONDS"},
+                {"ticker": "GAZP", "quantity": 10, "instrumentType": "STOCK"},
+                {"ticker": "SU26238RMFS4", "isin": "RU000A1038V6", "quantity": 2, "instrumentType": "BONDS"},
+            ]
+
+    async def run():
+        async with bks_env() as s:
+            user = await _user(s)
+            svc = BksService(s)
+            svc.client = NoIsinClient()
+            await svc.connect(user, "refresh-1")
+            await svc.sync_portfolio(user)
+            rows = (await s.execute(select(Position).where(Position.user_id == user.id))).scalars().all()
+            return {p.ticker: p.isin for p in rows}
+
+    by_ticker = asyncio.run(run())
+    assert by_ticker["RU000A10C8C0"] == "RU000A10C8C0"  # фолбэк тикером
+    assert by_ticker["GAZP"] is None  # не облигация — не подменяем
+    assert by_ticker["SU26238RMFS4"] == "RU000A1038V6"  # ISIN от BKS приоритетнее
