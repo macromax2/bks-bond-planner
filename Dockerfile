@@ -15,4 +15,5 @@ WORKDIR /app/backend
 RUN mkdir -p /app/backend/data
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Render/Heroku задают PORT; локально по умолчанию 8000
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]

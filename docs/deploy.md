@@ -1,51 +1,79 @@
 # Публичный сервер (доступ из интернета)
 
-Задача: дашборд открывается с любого устройства, пользователь регистрируется по email,
-один раз вставляет refresh-токен БКС — дальше портфель подтягивается сам.
+Цель: открыл ссылку с любого устройства → зарегистрировался по email → один раз
+вставил refresh-токен БКС → портфель работает, токен больше не вводится.
 
-Важно: **не переносите локальную БД на публичный сервер** без необходимости — в ней
-токен и портфель. На сервере лучше начать с чистой базы и подключить БКС заново.
+Понадобятся два бесплатных аккаунта (карта не нужна):
 
-## 1. Секреты
+- **Neon** — база данных Postgres (бесплатно, без срока действия);
+- **Render** — сервер приложения (бесплатный web-сервис, HTTPS из коробки).
 
-Сгенерируйте свои значения (на сервере, не в репозитории):
+Всё уже подготовлено: `Dockerfile` слушает `$PORT`, `render.yaml` описывает сервис,
+`DATABASE_URL` можно вставлять строкой Neon как есть (`postgresql://...?sslmode=require`).
 
-```bash
-python3 -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))"
-python3 -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fernet.generate_key().decode())"
+## Шаг 1. База данных Neon (2 минуты)
+
+1. https://neon.tech → Sign up (проще через GitHub).
+2. Create project → регион **Frankfurt** (ближе к Render).
+3. На странице проекта нажмите **Connect** и скопируйте строку вида:
+   ```
+   postgresql://user:password@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require
+   ```
+   Пароль показывается один раз — сохраните строку.
+
+## Шаг 2. Сервер Render (2 минуты)
+
+1. Откройте кнопку деплоя:
+   **https://render.com/deploy?repo=https://github.com/macromax2/bks-bond-planner**
+2. Войдите через GitHub (доступ к репозиторию `bks-bond-planner`).
+3. Render прочитает `render.yaml` и спросит `DATABASE_URL` — вставьте строку из Neon.
+4. Нажмите **Apply / Deploy** и дождитесь статуса **Live** (2–5 минут).
+
+Получите адрес вида:
+
+```
+https://bks-bond-planner.onrender.com
 ```
 
-Обязательные переменные для продакшена:
+Проверка: `https://bks-bond-planner.onrender.com/api/health` → `{"status":"ok",...}`.
 
-```env
-APP_ENV=production          # отключает /api/auth/session (вход без пароля)
-SECRET_KEY=<случайные 48+ байт>
-ENCRYPTION_KEY=<Fernet-ключ>
-ACCESS_TOKEN_EXPIRE_MINUTES=10080
-DATABASE_URL=sqlite+aiosqlite:////app/backend/data/app.db
-ENABLE_SCHEDULER=true
-```
+## Шаг 3. Подключить адрес к GitHub Pages
 
-CORS уже разрешает `https://macromax2.github.io`; если фронтенд на другом домене —
-добавьте его в `CORS_ORIGINS` (JSON-список).
+1. Откройте https://macromax2.github.io/bks-bond-planner/
+2. В поле «Подключить сервер» вставьте `https://bks-bond-planner.onrender.com`
+   и нажмите «Подключить сервер».
+3. Зарегистрируйтесь по email, войдите.
+4. В блоке «Подключение БКС» вставьте refresh-токен (права только на чтение)
+   и нажмите «Синхронизировать».
 
-## 2. Вариант A: Fly.io (проще всего, HTTPS из коробки)
+Готово. При следующем входе портфель загрузится сам, токен вводить не нужно.
 
-В репозитории есть `Dockerfile`. SQLite живёт на volume.
+## Как это устроено
+
+- Браузер общается с Render по HTTPS; токен БКС лежит в Postgres в зашифрованном
+  виде (Fernet). Ключ шифрования выводится из `SECRET_KEY`, который Render
+  генерирует один раз.
+- **Не меняйте `SECRET_KEY`** после подключения БКС: иначе сохранённый токен
+  станет нечитаемым и его придётся вставить заново.
+- На бесплатном Render сервис засыпает после ~15 минут простоя: первый запрос
+  после паузы может занять 30–60 секунд.
+- Планировщик на free-плане выключен (`ENABLE_SCHEDULER=false`): синхронизация
+  запускается кнопкой в интерфейсе. Если нужен автоматический синк — переведите
+  сервис на платный план и включите переменную.
+
+## Вариант с Fly.io (платно, ~$2–3/мес)
+
+Если не хотите cold start и нужен SQLite на диске:
 
 ```bash
-fly launch --no-deploy --name bks-planner-<ваш-суффикс>
+fly launch --no-deploy --name bks-planner-<суффикс>
 fly volumes create data --size 1
-fly secrets set \
-  APP_ENV=production \
-  SECRET_KEY=... \
-  ENCRYPTION_KEY=... \
-  ACCESS_TOKEN_EXPIRE_MINUTES=10080 \
+fly secrets set APP_ENV=production SECRET_KEY=... \
   DATABASE_URL=sqlite+aiosqlite:////app/backend/data/app.db
 fly deploy
 ```
 
-В `fly.toml` добавьте монтирование volume:
+В `fly.toml`:
 
 ```toml
 [mounts]
@@ -53,47 +81,9 @@ fly deploy
   destination = "/app/backend/data"
 ```
 
-Проверка:
+## Ограничения
 
-```bash
-curl https://bks-planner-<суффикс>.fly.dev/api/health
-```
-
-Дальше откройте этот адрес (там же отдаётся UI) или на GitHub Pages введите его
-в поле «Подключить сервер».
-
-## 3. Вариант B: свой VPS (Docker Compose + Caddy)
-
-На сервере с Docker:
-
-```bash
-git clone https://github.com/macromax2/bks-bond-planner.git
-cd bks-bond-planner
-cp .env.example .env   # впишите секреты и APP_ENV=production
-docker compose up -d --build
-```
-
-HTTPS проще всего через Caddy:
-
-```caddyfile
-bks.example.com {
-    reverse_proxy 127.0.0.1:8000
-}
-```
-
-Firewall: наружу открыты только 80/443, порт 8000 — только локально.
-
-## 4. После деплоя
-
-1. Откройте сайт, зарегистрируйтесь по email и войдите.
-2. В блоке «Подключение БКС» вставьте refresh-токен (права только на чтение).
-3. Нажмите «Синхронизировать». Токен сохранится зашифрованным и привязанным к аккаунту.
-4. При следующем входе портфель загрузится сам — токен вводить не нужно.
-5. GitHub Pages: в поле «Подключить сервер» укажите `https://bks.example.com`.
-
-## 5. Ограничения текущей версии
-
-- SQLite рассчитан на один инстанс приложения (не масштабируется горизонтально).
-- Нет подтверждения email и восстановления пароля — для личного/семейного использования ок.
-- Публичная регистрация открыта: при желании закройте её (например, уберите кнопку
-  «Регистрация» и создавайте аккаунты вручную).
+- SQLite-вариант (локально/Fly) — один инстанс приложения.
+- Нет подтверждения email и восстановления пароля; для личного использования ок.
+- Регистрация открыта. Если нужно закрыть — уберите кнопку «Регистрация» в UI
+  и создавайте аккаунты вручную.

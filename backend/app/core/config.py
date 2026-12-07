@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,22 @@ class Settings(BaseSettings):
         # статическая страница GitHub Pages (режим ?api=http://<адрес>:8010)
         "https://macromax2.github.io",
     ]
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_database_url(cls, v: str) -> str:
+        """Принимаем строку из панели Neon/Render как есть.
+
+        Neon выдаёт `postgresql://...?sslmode=require`; SQLAlchemy ждёт драйвер
+        asyncpg и параметр `ssl`. Иначе приложение не стартует на хостинге.
+        """
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                v = "postgresql+asyncpg://" + v[len(prefix):]
+                break
+        if v.startswith("postgresql+asyncpg://"):
+            v = v.replace("sslmode=", "ssl=")
+        return v
 
     @property
     def data_dir(self) -> Path:

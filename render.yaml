@@ -1,0 +1,32 @@
+# Render Blueprint: публичный бэкенд + внешняя Postgres (Neon).
+# Кнопка деплоя: https://render.com/deploy?repo=https://github.com/macromax2/bks-bond-planner
+#
+# Перед деплоем создайте бесплатную базу на https://neon.tech и вставьте её
+# connection string в DATABASE_URL (Render спросит при создании сервиса).
+# Строку можно вставлять как есть: postgresql://...?sslmode=require — приложение
+# само переключит драйвер на asyncpg.
+services:
+  - type: web
+    name: bks-bond-planner
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      # Стабильный ключ: от него зависит шифрование токена БКС.
+      # Render сгенерирует значение один раз и сохранит его.
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "10080"
+      # Free-инстанс засыпает; синк запускается кнопкой в UI.
+      - key: ENABLE_SCHEDULER
+        value: "false"
+      - key: CORS_ORIGINS
+        value: '["https://macromax2.github.io"]'

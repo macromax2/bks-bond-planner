@@ -170,7 +170,11 @@ git -C pages push -f origin "HEAD:gh-pages"   # ветка gh-pages в этом 
 Origin `https://macromax2.github.io` уже разрешён в CORS. Источник страницы — копия
 `backend/app/static/index.html` (скрипт `build-pages.sh` копирует её автоматически).
 
-Публичный сервер (доступ с любого устройства): пошагово в `docs/deploy.md`.
+Публичный сервер (доступ с любого устройства):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/macromax2/bks-bond-planner)
+
+Пошагово (Neon + Render, бесплатно): `docs/deploy.md`.
 
 ## План доработок
 
