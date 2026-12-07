@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BKS Портфель</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body{font-family:Inter,system-ui,-apple-system,sans-serif}
+    .modal-bg{background:rgba(15,23,42,.45)}
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div id="authScreen" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-100 p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+      <div class="text-xl font-semibold">BKS Портфель</div>
+      <div class="mt-1 text-sm text-slate-500">Войдите, чтобы увидеть свой портфель</div>
+      <div class="mt-5 flex gap-1 rounded-xl bg-slate-100 p-1 text-sm">
+        <button id="tabLogin" type="button" class="flex-1 rounded-lg px-3 py-2 font-medium">Вход</button>
+        <button id="tabRegister" type="button" class="flex-1 rounded-lg px-3 py-2 text-slate-500">Регистрация</button>
+      </div>
+      <form id="authForm" class="mt-4 space-y-3">
+        <div>
+          <label class="text-xs text-slate-500">Email</label>
+          <input id="authEmail" type="email" required autocomplete="email" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="you@example.com" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-500">Пароль</label>
+          <input id="authPassword" type="password" required minlength="8" autocomplete="current-password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="минимум 8 символов" />
+        </div>
+        <div id="authError" class="hidden rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700"></div>
+        <button id="authSubmit" type="submit" class="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">Войти</button>
+      </form>
+      <div class="mt-4 text-[11px] leading-relaxed text-slate-400">
+        Токен БКС хранится на сервере в зашифрованном виде и привязывается к почте — повторно вводить его не нужно.
+      </div>
+    </div>
+  </div>
+
+  <div id="app" class="mx-auto hidden max-w-7xl px-4 py-6">
+
+    <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <div class="text-2xl font-semibold">BKS Портфель</div>
+        <div class="text-sm text-slate-500">Личный кабинет облигационного портфеля</div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="userEmail" class="hidden text-xs text-slate-400"></span>
+        <button id="refreshBtn" class="rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-white">Обновить</button>
+        <button id="accountBtn" class="hidden rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-white">Аккаунт</button>
+        <button id="logoutBtn" class="hidden rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-white">Выйти</button>
+      </div>
+    </div>
+
+    <div id="status" class="mb-3 text-sm text-slate-500"></div>
+    <div id="error" class="mb-3 hidden rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"></div>
+    <div id="staticBanner" class="mb-4 hidden rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-800">
+      <div id="staticText"></div>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <input id="apiInput" class="min-w-0 flex-1 rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs" placeholder="http://192.168.1.150:8010 или https://ваш-сервер" autocomplete="off" />
+        <button id="apiConnectBtn" class="rounded-lg bg-sky-700 px-3 py-1.5 text-xs text-white">Подключить сервер</button>
+      </div>
+    </div>
+
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5 mb-6" id="cards"></div>
+
+    <details id="bksPanel" open class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="font-medium">Подключение БКС</span>
+          <span class="ml-2 text-xs text-slate-400">Только чтение · Трейд API</span>
+        </div>
+        <span id="bksStatus" class="text-sm text-slate-500">Статус: проверяем…</span>
+      </summary>
+      <div class="mt-4 grid gap-3 md:grid-cols-6">
+        <div class="md:col-span-2">
+          <label class="text-xs text-slate-500">Refresh token</label>
+          <input id="bksToken" type="password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="refresh token" autocomplete="off" />
+          <div class="mt-1 text-[11px] text-slate-400">Кабинет БКС → Трейд API → токен с правами «чтение».</div>
+        </div>
+        <div class="flex items-end gap-2 md:col-span-3">
+          <button id="bksConnectBtn" class="flex-1 rounded-xl bg-slate-900 px-4 py-2 text-sm text-white">Подключить</button>
+          <button id="bksSyncBtn" class="flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm">Синхронизировать</button>
+          <button id="bksCheckBtn" class="flex-1 rounded-xl border border-slate-300 px-4 py-2 text-sm">Проверить</button>
+        </div>
+        <div class="flex items-end md:col-span-1">
+          <button id="bksEnrichBtn" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">MOEX</button>
+        </div>
+      </div>
+      <div id="bksReport" class="mt-3 text-xs text-slate-500"></div>
+    </details>
+
+    <div class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="font-medium">Мой портфель</h2>
+          <div id="portfolioSub" class="text-xs text-slate-400">Позиции БКС</div>
+        </div>
+        <div id="portfolioTotal" class="text-sm text-slate-500"></div>
+      </div>
+      <div id="positions"></div>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-medium">Купонный календарь</h2>
+        <div class="flex items-center gap-1 text-xs">
+          <button id="calMonthsBtn" class="rounded-lg bg-slate-900 px-3 py-1.5 text-white">Месяцы</button>
+          <button id="calWeeksBtn" class="rounded-lg border border-slate-300 px-3 py-1.5">52 недели</button>
+        </div>
+      </div>
+      <div id="calendar" class="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm"></div>
+      <div id="weeksSummary" class="mb-3 hidden rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600"></div>
+      <div id="calendarWeeks" class="hidden grid-cols-2 gap-2 text-sm sm:grid-cols-3 md:grid-cols-4"></div>
+    </div>
+  </div>
+
+  <div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-bg">
+    <div class="max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl bg-white p-6 shadow-xl">
+      <div class="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <div id="modalTitle" class="text-xl font-semibold"></div>
+          <div id="modalSub" class="text-sm text-slate-500"></div>
+        </div>
+        <button id="modalClose" class="rounded-lg border border-slate-200 px-3 py-1 text-sm">Закрыть</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="accountModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 modal-bg">
+    <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+      <div class="mb-4 flex items-start justify-between gap-4">
+        <div>
+          <div class="text-lg font-semibold">Аккаунт</div>
+          <div class="text-xs text-slate-500">Почта и пароль для входа</div>
+        </div>
+        <button id="accountClose" type="button" class="rounded-lg border border-slate-200 px-3 py-1 text-sm">Закрыть</button>
+      </div>
+      <form id="accountForm" class="space-y-3">
+        <div>
+          <label class="text-xs text-slate-500">Почта</label>
+          <input id="accountEmail" type="email" required autocomplete="email" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-500">Текущий пароль</label>
+          <input id="accountCurrent" type="password" required autocomplete="current-password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-500">Новый пароль (необязательно)</label>
+          <input id="accountNew" type="password" minlength="8" autocomplete="new-password" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="оставьте пустым, чтобы не менять" />
+        </div>
+        <div id="accountMsg" class="hidden rounded-lg border p-2 text-xs"></div>
+        <button id="accountSave" type="submit" class="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white">Сохранить</button>
+      </form>
+      <div class="mt-3 text-[11px] leading-relaxed text-slate-400">
+        Портфель и токен БКС остаются привязанными к аккаунту — после смены почты входите с новым адресом.
+      </div>
+    </div>
+  </div>
+
+<script>
+const fmtRub = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(v);
+const fmtRub0 = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:0}).format(v);
+const fmtNum = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(v);
+const fmtPct = v => v==null ? '—' : `${Number(v).toFixed(2)}%`;
+const fmtDate = iso => { if(!iso) return '—'; const [y,m,d] = String(iso).slice(0,10).split('-'); return `${d}.${m}.${y}`; };
+const token = () => localStorage.getItem('token');
+
+let summaryData = null;
+let calendarMonths = null;
+let calendarWeeks = null;
+let calendarView = 'months';
+
+function setStatus(msg, isErr=false){
+  const e=document.getElementById('error'), s=document.getElementById('status');
+  if(isErr){ e.textContent=msg; e.classList.remove('hidden'); s.textContent=''; }
+  else { e.classList.add('hidden'); s.textContent=msg; }
+}
+
+/* ---- живой бэкенд или статический снимок (GitHub Pages) ---- */
+const qsParams = new URLSearchParams(location.search);
+if(qsParams.has('api')) localStorage.setItem('api_base', (qsParams.get('api')||'').trim());
+const API_BASE = (localStorage.getItem('api_base') || '').replace(/\/+$/, '');
+let STATIC_MODE = false;
+const _snapCache = {};
+
+async function snapGet(file){
+  if(_snapCache[file]) return _snapCache[file];
+  const res = await fetch(file + '?v=' + Date.now(), {cache:'no-store'});
+  if(!res.ok) throw new Error('Нет снимка данных: ' + file);
+  _snapCache[file] = await res.json();
+  return _snapCache[file];
+}
+
+async function staticApi(path){
+  const [p] = path.split('?');
+  const key = p.replace(/^\/api\//, '');
+  STATIC_MODE = true;
+  applyStaticUI();
+  if(key === 'bks/status') return {connected:false, static:true};
+  if(key.startsWith('bks/')) throw new Error('Подключение и синхронизация БКС доступны только при запущенном бэкенде.');
+  if(key === 'portfolio/enrich') throw new Error('Обогащение MOEX выполняет бэкенд.');
+  if(key === 'portfolio/positions') return [];
+  if(key === 'dashboard/summary') return await snapGet('data/summary.json');
+  if(key === 'dashboard/calendar') return await snapGet('data/calendar.json');
+  if(key === 'dashboard/calendar/weeks') return await snapGet('data/calendar_weeks.json');
+  throw new Error('Статический режим: нет данных для ' + path);
+}
+
+function applyStaticUI(){
+  if(!STATIC_MODE) return;
+  const banner = document.getElementById('staticBanner');
+  document.getElementById('staticText').innerHTML =
+    'Статическая страница (GitHub Pages) без данных. Чтобы увидеть свой портфель, укажите адрес сервера — ' +
+    'после входа по email и паролю подтянется ваш портфель БКС.';
+  banner.classList.remove('hidden');
+  document.getElementById('bksPanel').classList.add('hidden');
+  const saved = localStorage.getItem('api_base') || '';
+  const input = document.getElementById('apiInput');
+  if(input && !input.value) input.value = saved;
+}
+
+async function detectMode(){
+  try{
+    const ctrl = new AbortController();
+    const t = setTimeout(()=>ctrl.abort(), 4000);
+    const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal});
+    clearTimeout(t);
+    if(r.ok) return;
+  }catch(e){ /* сервера нет */ }
+  STATIC_MODE = true;
+  applyStaticUI();
+}
+
+/* ---- вход по email + паролю ---- */
+function showAuth(msg){
+  document.getElementById('app').classList.add('hidden');
+  document.getElementById('logoutBtn').classList.add('hidden');
+  document.getElementById('accountBtn').classList.add('hidden');
+  document.getElementById('userEmail').classList.add('hidden');
+  const scr = document.getElementById('authScreen');
+  scr.classList.remove('hidden');
+  scr.classList.add('flex');
+  if(msg) setAuthError(msg); else setAuthError('');
+  const email = localStorage.getItem('last_email') || '';
+  if(email) document.getElementById('authEmail').value = email;
+}
+
+function showApp(email){
+  document.getElementById('authScreen').classList.add('hidden');
+  document.getElementById('authScreen').classList.remove('flex');
+  document.getElementById('app').classList.remove('hidden');
+  document.getElementById('logoutBtn').classList.remove('hidden');
+  document.getElementById('accountBtn').classList.remove('hidden');
+  if(email){
+    localStorage.setItem('last_email', email);
+    const ue = document.getElementById('userEmail');
+    ue.textContent = email;
+    ue.classList.remove('hidden');
+  }
+}
+
+function setAuthError(msg){
+  const el = document.getElementById('authError');
+  el.textContent = msg || '';
+  el.classList.toggle('hidden', !msg);
+}
+
+let authMode = 'login';
+function setAuthMode(mode){
+  authMode = mode;
+  const login = mode === 'login';
+  document.getElementById('tabLogin').className = login
+    ? 'flex-1 rounded-lg px-3 py-2 font-medium'
+    : 'flex-1 rounded-lg px-3 py-2 text-slate-500';
+  document.getElementById('tabRegister').className = login
+    ? 'flex-1 rounded-lg px-3 py-2 text-slate-500'
+    : 'flex-1 rounded-lg px-3 py-2 font-medium';
+  document.getElementById('authSubmit').textContent = login ? 'Войти' : 'Зарегистрироваться';
+  document.getElementById('authPassword').autocomplete = login ? 'current-password' : 'new-password';
+  setAuthError('');
+}
+
+async function checkAuth(){
+  if(STATIC_MODE) return false;
+  const t = token();
+  if(!t) return false;
+  try{
+    const r = await fetch(API_BASE + '/api/auth/me', {headers:{Authorization:`Bearer ${t}`}});
+    if(!r.ok){ localStorage.removeItem('token'); return false; }
+    const me = await r.json();
+    showApp(me.email);
+    return true;
+  }catch(e){ return false; }
+}
+
+async function submitAuth(email, password){
+  const base = API_BASE + '/api/auth';
+  if(authMode === 'register'){
+    const r = await fetch(base + '/register', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({email, password}),
+    });
+    if(!r.ok) throw new Error(await errText(r));
+  }
+  const r = await fetch(base + '/login', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email, password}),
+  });
+  if(!r.ok) throw new Error(await errText(r));
+  const j = await r.json();
+  localStorage.setItem('token', j.access_token);
+}
+
+function logout(){
+  localStorage.removeItem('token');
+  showAuth();
+}
+
+function setAccountMsg(msg, ok=false){
+  const el = document.getElementById('accountMsg');
+  el.textContent = msg || '';
+  el.className = 'rounded-lg border p-2 text-xs ' +
+    (ok ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700');
+  el.classList.toggle('hidden', !msg);
+}
+
+function openAccount(){
+  document.getElementById('accountEmail').value = localStorage.getItem('last_email') || '';
+  document.getElementById('accountCurrent').value = '';
+  document.getElementById('accountNew').value = '';
+  setAccountMsg('');
+  const m = document.getElementById('accountModal');
+  m.classList.remove('hidden');
+  m.classList.add('flex');
+}
+
+function closeAccount(){
+  const m = document.getElementById('accountModal');
+  m.classList.add('hidden');
+  m.classList.remove('flex');
+}
+
+async function errText(resp){
+  const txt = await resp.text();
+  try{
+    const j = JSON.parse(txt);
+    if(j && j.detail) return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+  }catch(e){ /* не JSON */ }
+  return txt || ('HTTP ' + resp.status);
+}
+
+async function api(path, init={}){
+  if(STATIC_MODE) return staticApi(path);
+  const url = API_BASE + path;
+  let resp = null, netErr = null;
+  try{
+    resp = await fetch(url, { ...init, headers: { 'Content-Type':'application/json', ...(token()?{Authorization:`Bearer ${token()}`}:{}), ...(init.headers||{}) } });
+  }catch(e){ netErr = e; }
+
+  if(resp && resp.ok) return resp.json();
+  if(resp && resp.status === 401){
+    localStorage.removeItem('token');
+    showAuth('Сессия истекла — войдите снова.');
+    throw new Error('Требуется вход');
+  }
+  const canFallback = netErr || !resp || [404,405,501].includes(resp.status);
+  if(!canFallback) throw new Error(await errText(resp));
+  try{
+    return await staticApi(path);
+  }catch(e){
+    if(netErr) throw new Error('Сервер недоступен: ' + (netErr.message || netErr));
+    throw e;
+  }
+}
+
+function card(title, value, hint, help){
+  const helpHtml = help ? `
+    <div class="relative group inline-flex ml-1 align-middle">
+      <button type="button" class="inline-flex h-4 w-4 items-center justify-center rounded-full border border-slate-300 text-[10px] text-slate-500 hover:bg-slate-100">?</button>
+      <div class="pointer-events-none absolute left-0 top-full z-30 mt-1 hidden w-72 rounded-xl border border-slate-200 bg-white p-3 text-xs font-normal text-slate-600 shadow-lg group-hover:block group-focus-within:block">${help}</div>
+    </div>` : '';
+  return `<div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div class="text-sm text-slate-500 flex items-center">${title}${helpHtml}</div><div class="mt-2 text-2xl font-semibold">${value}</div>${hint?`<div class="mt-1 text-xs text-slate-400">${hint}</div>`:''}</div>`;
+}
+
+async function load(){
+  if(!STATIC_MODE && !token()){
+    showAuth();
+    return;
+  }
+  setStatus('Загрузка…');
+  try{
+    const requests = [api('/api/dashboard/summary')];
+    if(!STATIC_MODE) requests.push(api('/api/portfolio/positions'));
+    const [s, positions] = await Promise.all(requests);
+    summaryData = s;
+    renderSummary(s);
+    renderPositions(positions || [], s);
+    calendarMonths = null;
+    calendarWeeks = null;
+    const c = await api('/api/dashboard/calendar?months=12');
+    calendarMonths = c.months || [];
+    if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
+    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : 'Данные загружены.');
+  }catch(e){ setStatus(e.message, true); }
+}
+
+function renderSummary(s){
+  const bonds = s.bonds_value ?? s.capital ?? 0;
+  const cash = (typeof s.cash === 'number') ? s.cash : null;
+  const other = (typeof s.other === 'number') ? s.other : 0;
+  const total = (typeof s.total === 'number') ? s.total : bonds + (cash || 0) + other;
+  const n = s.nearest_payment;
+
+  document.getElementById('cards').innerHTML = [
+    card('Стоимость облигаций', fmtRub0(bonds), `${s.bonds_count ?? '—'} бумаг · цена + НКД`),
+    card('Купон в месяц', fmtRub0(s.monthly_coupon_avg), 'Оценка по графику купонов'),
+    card('Ближайшая выплата', n ? fmtRub0(n.amount) : '—', n ? `${fmtDate(n.date)} · ${n.name || n.ticker}` : 'Нет данных'),
+    card('Денежные средства', cash==null ? '—' : fmtRub(cash), 'Расчёт T+1 · минус = маржинальный долг', 'Деньги на счёте с учётом расчётов T+1. Отрицательное значение означает, что бумаги куплены с плечом (маржинальный долг).'),
+    card('Итого по счёту', fmtRub(total), 'Облигации + фонды + деньги'),
+  ].join('');
+}
+
+function renderPositions(list, s){
+  const el = document.getElementById('positions');
+  const total = (typeof s.total === 'number') ? s.total : ((s.bonds_value ?? s.capital ?? 0) + (s.cash || 0) + (s.other || 0));
+  const counts = list.reduce((a,p)=>{ a[p.kind]=(a[p.kind]||0)+1; return a; },{});
+  document.getElementById('portfolioSub').textContent = list.length
+    ? `Облигаций: ${counts.bond||0} · фонды: ${counts.etf||0} · деньги: ${counts.cash||0}`
+    : 'Позиции БКС';
+  document.getElementById('portfolioTotal').textContent = total ? `Итого: ${fmtRub(total)}` : '';
+
+  if(!list.length){
+    el.innerHTML = STATIC_MODE
+      ? '<div class="rounded-xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">В статическом снимке список позиций не сохраняется — доступны сводка и календарь.</div>'
+      : '<div class="rounded-xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">Портфель пуст. Подключите БКС и нажмите «Синхронизировать».</div>';
+    return;
+  }
+
+  const kindLabel = {bond:'Облигация', etf:'Фонд', cash:'Деньги', other:'Прочее'};
+  const kindCls = {bond:'bg-slate-100 text-slate-600', etf:'bg-sky-100 text-sky-700', cash:'bg-emerald-100 text-emerald-700', other:'bg-amber-100 text-amber-700'};
+
+  const rows = list.map(p=>{
+    const isCash = p.kind === 'cash';
+    const value = p.current_value != null ? p.current_value : ((p.current_price || 0) + (p.accrued_income || 0)) * (p.quantity || 0);
+    const share = total ? Math.max(0, Math.min(100, value / total * 100)) : 0;
+    const sub = [p.issuer, p.ticker, p.isin && p.isin !== p.ticker ? p.isin : null].filter(Boolean).join(' · ');
+    return `<tr class="border-t border-slate-100 align-top">
+      <td class="px-3 py-3">
+        <div class="font-medium text-slate-900">${p.name || p.ticker}</div>
+        <div class="text-xs text-slate-500">${sub}</div>
+      </td>
+      <td class="px-3 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${kindCls[p.kind]||kindCls.other}">${kindLabel[p.kind]||kindLabel.other}</span></td>
+      <td class="px-3 py-3 text-right whitespace-nowrap">${isCash ? '—' : fmtNum(p.quantity)}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap">${isCash ? '—' : fmtRub(p.current_price)}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap">${p.kind==='bond' ? fmtRub(p.accrued_income) : '—'}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap font-medium">${fmtRub(value)}</td>
+      <td class="px-3 py-3 text-right whitespace-nowrap text-slate-500">${isCash ? '—' : share.toFixed(1) + '%'}</td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead>
+          <tr class="text-left text-slate-500">
+            <th class="px-3 py-2 font-medium">Бумага</th>
+            <th class="px-3 py-2 font-medium">Тип</th>
+            <th class="px-3 py-2 font-medium text-right">Кол-во</th>
+            <th class="px-3 py-2 font-medium text-right">Цена</th>
+            <th class="px-3 py-2 font-medium text-right">НКД</th>
+            <th class="px-3 py-2 font-medium text-right">Стоимость</th>
+            <th class="px-3 py-2 font-medium text-right">Доля</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <div class="mt-3 text-xs text-slate-500">Стоимость = цена × количество + НКД (данные БКС, снимок T+1). Денежные средства показаны отдельной строкой; отрицательный остаток — маржинальный долг.</div>`;
+}
+
+/* ---- купонный календарь ---- */
+function renderCalendar(months){
+  const now = new Date();
+  const curKey = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  document.getElementById('calendar').innerHTML = months.map((m, idx) => {
+    const cls=m.has_payment?'border-emerald-200 bg-emerald-50':'border-slate-200 bg-slate-50';
+    const open = m.key === curKey;
+    const items=(m.items||[]).map(i=>{
+      const day = (i.date||'').slice(8,10).replace(/^0/,'');
+      return `<div class="flex justify-between gap-2 py-1.5 border-t border-slate-200/60 first:border-0"><span class="text-slate-600"><span class="inline-block w-6 font-medium text-slate-800">${day}</span> ${i.name||i.ticker}</span><span class="font-medium whitespace-nowrap">${fmtRub0(i.amount)}</span></div>`;
+    }).join('');
+    const body = items || '<div class="text-slate-400 py-1">Нет выплат</div>';
+    return `<div class="rounded-xl border ${cls}">
+      <button onclick="toggleMonth(${idx})" class="flex w-full items-center justify-between gap-3 p-4 text-left">
+        <div>
+          <div class="font-medium">${m.label}</div>
+          <div class="mt-0.5 text-xs text-slate-500">${m.has_payment ? (m.items.length + ' выплат(ы)') : 'нет выплат'}</div>
+        </div>
+        <div class="flex items-center gap-3">
+          <div class="text-base font-semibold">${fmtRub0(m.amount)}</div>
+          <span id="chev-${idx}" class="text-slate-400 transition-transform ${open?'rotate-180':''}">▾</span>
+        </div>
+      </button>
+      <div id="month-body-${idx}" class="${open?'':'hidden'} px-4 pb-4 text-xs">${body}</div>
+    </div>`;
+  }).join('') || '<div class="text-slate-500">Нет данных</div>';
+}
+
+function toggleMonth(idx){
+  const b=document.getElementById('month-body-'+idx);
+  const c=document.getElementById('chev-'+idx);
+  if(!b) return;
+  b.classList.toggle('hidden');
+  c.classList.toggle('rotate-180');
+}
+
+function setCalendarView(view){
+  calendarView = view;
+  document.getElementById('calMonthsBtn').className = 'rounded-lg px-3 py-1.5 ' + (view==='months' ? 'bg-slate-900 text-white' : 'border border-slate-300');
+  document.getElementById('calWeeksBtn').className = 'rounded-lg px-3 py-1.5 ' + (view==='weeks' ? 'bg-slate-900 text-white' : 'border border-slate-300');
+  document.getElementById('calendar').classList.toggle('hidden', view!=='months');
+  document.getElementById('weeksSummary').classList.toggle('hidden', view!=='weeks');
+  const grid = document.getElementById('calendarWeeks');
+  grid.classList.toggle('hidden', view!=='weeks');
+  grid.classList.toggle('grid', view==='weeks');
+  if(view==='weeks'){ loadWeeks(); }
+}
+
+async function loadWeeks(){
+  const grid = document.getElementById('calendarWeeks');
+  try{
+    if(!calendarWeeks){
+      grid.innerHTML = '<div class="col-span-full py-2 text-slate-500">Загрузка недель…</div>';
+      calendarWeeks = await api('/api/dashboard/calendar/weeks?weeks=52');
+    }
+    renderWeeks(calendarWeeks);
+  }catch(e){ grid.innerHTML = `<div class="col-span-full py-2 text-red-600">${e.message}</div>`; }
+}
+
+function renderWeeks(data){
+  const weeks = data.weeks||[];
+  const total = weeks.reduce((a,w)=>a+(w.has_payment?(w.amount||0):0),0);
+  const pay = weeks.filter(w=>w.has_payment).length;
+  document.getElementById('weeksSummary').innerHTML =
+    `<div class="flex flex-wrap justify-between gap-2"><span>Недели: ${weeks.length} (${fmtDate(data.from)} – ${fmtDate(data.to)})</span>` +
+    `<span class="font-medium text-slate-800">выплат: ${pay} · сумма: ${fmtRub0(total)}</span></div>` +
+    `<div class="mt-1 text-slate-400">Клик по неделе с выплатой — раскрыть бумаги.</div>`;
+  document.getElementById('calendarWeeks').innerHTML = weeks.map((w, idx)=>{
+    const has = w.has_payment;
+    const cls = has ? 'border-emerald-200 bg-emerald-50 hover:border-emerald-400 cursor-pointer' : 'border-slate-200 bg-white';
+    return `<button ${has?`onclick="openWeek(${idx})"`:''} class="rounded-xl border ${cls} p-2 text-left">
+      <div class="text-[11px] text-slate-500">${w.label}</div>
+      <div class="text-sm font-semibold ${has?'text-emerald-700':'text-slate-300'}">${has?fmtRub0(w.amount):'—'}</div>
+      ${has?`<div class="text-[10px] text-slate-500">${w.items.length} выпл.</div>`:''}
+    </button>`;
+  }).join('');
+}
+
+function openWeek(idx){
+  const w = (calendarWeeks?.weeks||[])[idx];
+  if(!w) return;
+  document.getElementById('modalTitle').textContent = `Неделя ${w.label}`;
+  document.getElementById('modalSub').textContent = `Купонные выплаты: ${fmtRub0(w.amount)}`;
+  const rows = (w.items||[]).map(i=>`
+    <tr class="border-t border-slate-100">
+      <td class="px-3 py-2">${fmtDate(i.date)}</td>
+      <td class="px-3 py-2">${i.name||i.ticker}<div class="text-xs text-slate-400">${i.ticker||''}</div></td>
+      <td class="px-3 py-2 text-right font-medium">${fmtRub0(i.amount)}</td>
+    </tr>`).join('');
+  document.getElementById('modalBody').innerHTML = rows
+    ? `<div class="overflow-x-auto"><table class="min-w-full text-sm"><thead><tr class="text-left text-slate-500"><th class="px-3 py-2 font-medium">Дата</th><th class="px-3 py-2 font-medium">Бумага</th><th class="px-3 py-2 font-medium text-right">Сумма</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : '<div class="text-slate-500">Нет выплат в эту неделю.</div>';
+  const m = document.getElementById('modal');
+  m.classList.remove('hidden'); m.classList.add('flex');
+}
+
+document.getElementById('calMonthsBtn').onclick = ()=> setCalendarView('months');
+document.getElementById('calWeeksBtn').onclick = ()=> setCalendarView('weeks');
+document.getElementById('modalClose').onclick = ()=>{ const m=document.getElementById('modal'); m.classList.add('hidden'); m.classList.remove('flex'); };
+document.getElementById('modal').addEventListener('click', (e)=>{ if(e.target.id==='modal'){ e.currentTarget.classList.add('hidden'); e.currentTarget.classList.remove('flex'); } });
+document.getElementById('refreshBtn').onclick = load;
+document.getElementById('logoutBtn').onclick = logout;
+document.getElementById('accountBtn').onclick = openAccount;
+document.getElementById('accountClose').onclick = closeAccount;
+document.getElementById('accountModal').addEventListener('click', (e)=>{
+  if(e.target.id === 'accountModal') closeAccount();
+});
+document.getElementById('accountForm').onsubmit = async (e)=>{
+  e.preventDefault();
+  const email = document.getElementById('accountEmail').value.trim();
+  const current = document.getElementById('accountCurrent').value;
+  const next = document.getElementById('accountNew').value;
+  const btn = document.getElementById('accountSave');
+  setAccountMsg('');
+  if(next && next.length < 8){ setAccountMsg('Новый пароль — минимум 8 символов.'); return; }
+  btn.disabled = true;
+  try{
+    const body = {current_password: current, email};
+    if(next) body.new_password = next;
+    const me = await api('/api/auth/me', {method:'PATCH', body: JSON.stringify(body)});
+    localStorage.setItem('last_email', me.email);
+    const ue = document.getElementById('userEmail');
+    ue.textContent = me.email;
+    ue.classList.remove('hidden');
+    document.getElementById('accountCurrent').value = '';
+    document.getElementById('accountNew').value = '';
+    setAccountMsg('Сохранено. Входите с новой почтой и паролем.', true);
+  }catch(err){
+    setAccountMsg(err.message || String(err));
+  }finally{
+    btn.disabled = false;
+  }
+};
+document.getElementById('tabLogin').onclick = ()=> setAuthMode('login');
+document.getElementById('tabRegister').onclick = ()=> setAuthMode('register');
+document.getElementById('apiConnectBtn').onclick = ()=>{
+  const v = document.getElementById('apiInput').value.trim().replace(/\/+$/, '');
+  if(!v){ localStorage.removeItem('api_base'); location.reload(); return; }
+  if(!/^https?:\/\//i.test(v)){ alert('Адрес должен начинаться с http:// или https://'); return; }
+  localStorage.setItem('api_base', v);
+  location.reload();
+};
+document.getElementById('authForm').onsubmit = async (e)=>{
+  e.preventDefault();
+  const email = document.getElementById('authEmail').value.trim();
+  const password = document.getElementById('authPassword').value;
+  const btn = document.getElementById('authSubmit');
+  setAuthError('');
+  btn.disabled = true;
+  btn.textContent = authMode === 'login' ? 'Входим…' : 'Создаём…';
+  try{
+    if(authMode === 'register' && password.length < 8){
+      throw new Error('Пароль должен быть не короче 8 символов.');
+    }
+    await submitAuth(email, password);
+    document.getElementById('authPassword').value = '';
+    showApp(email);
+    await load();
+    await refreshBksStatus();
+  }catch(err){
+    setAuthError(err.message || String(err));
+  }finally{
+    btn.disabled = false;
+    btn.textContent = authMode === 'login' ? 'Войти' : 'Зарегистрироваться';
+  }
+};
+
+/* ---- БКС ---- */
+async function refreshBksStatus(){
+  try{
+    const st = await api('/api/bks/status');
+    document.getElementById('bksStatus').textContent = st.connected ? 'Статус: подключено' : 'Статус: не подключено';
+    return st;
+  }catch(e){ return {connected:false}; }
+}
+
+document.getElementById('bksConnectBtn').onclick = async ()=>{
+  const t = document.getElementById('bksToken').value.trim();
+  const rep = document.getElementById('bksReport');
+  if(!t){ rep.textContent = 'Вставьте refresh token.'; return; }
+  rep.textContent = 'Подключаемся…';
+  try{
+    await api('/api/bks/connect', {method:'POST', body: JSON.stringify({refresh_token: t})});
+    document.getElementById('bksToken').value = '';
+    await refreshBksStatus();
+    rep.textContent = 'Подключено. Нажмите «Синхронизировать», чтобы загрузить портфель.';
+  }catch(e){ rep.textContent = 'Ошибка подключения: ' + e.message; }
+};
+
+document.getElementById('bksSyncBtn').onclick = async ()=>{
+  const rep = document.getElementById('bksReport');
+  rep.textContent = 'Синхронизация портфеля БКС…';
+  try{
+    const r = await api('/api/bks/sync', {method:'POST'});
+    const parts = [];
+    if(r.positions!=null) parts.push(`позиций: ${r.positions}`);
+    if(r.trades) parts.push(`сделок: +${r.trades.created}`);
+    if(r.operations) parts.push(`операций: +${r.operations.created}`);
+    if(r.enrichment) parts.push(`MOEX: ${r.enrichment.enriched?.length ?? 0}`);
+    if(r.errors && r.errors.length) parts.push(`ошибки: ${r.errors.join('; ')}`);
+    rep.textContent = 'Готово: ' + parts.join(' · ');
+    await refreshBksStatus();
+    await load();
+  }catch(e){ rep.textContent = 'Ошибка синхронизации: ' + e.message; }
+};
+
+document.getElementById('bksCheckBtn').onclick = async ()=>{
+  const rep = document.getElementById('bksReport');
+  rep.textContent = 'Проверяем токен…';
+  try{
+    const st = await api('/api/bks/status');
+    if(!st || !st.connected){ rep.textContent = 'Токен не подключён. Вставьте refresh token и нажмите «Подключить».'; return; }
+    const limits = await api('/api/bks/limits');
+    let cash = null;
+    const walk = (o, depth) => {
+      if(!o || typeof o !== 'object' || cash != null || depth > 4) return;
+      for(const k of Object.keys(o)){
+        const v = o[k];
+        if(cash == null && /cash|money|available/i.test(k) && typeof v === 'number'){ cash = v; return; }
+        if(v && typeof v === 'object') walk(v, depth+1);
+        if(cash != null) return;
+      }
+    };
+    walk(limits, 0);
+    rep.textContent = 'Токен рабочий, доступ к API БКС есть.' + (cash != null ? ` Свободные средства: ${fmtRub0(cash)}.` : '');
+  }catch(e){ rep.textContent = 'Проверка не прошла: ' + e.message; }
+};
+
+document.getElementById('bksEnrichBtn').onclick = async ()=>{
+  const rep = document.getElementById('bksReport');
+  rep.textContent = 'Обновляем котировки и купоны из MOEX ISS…';
+  try{
+    const r = await api('/api/portfolio/enrich', {method:'POST'});
+    rep.textContent = `MOEX: обновлено ${r.enriched?.length ?? 0}, ошибок ${r.failed?.length ?? 0}` + (r.positions_price_updated!=null?`, цен обновлено: ${r.positions_price_updated}`:'');
+    await load();
+  }catch(e){ rep.textContent = 'Ошибка MOEX: ' + e.message; }
+};
+
+(async function boot(){
+  await detectMode();
+  if(STATIC_MODE){
+    document.getElementById('app').classList.remove('hidden');
+    document.getElementById('bksPanel').classList.add('hidden');
+    await load();
+    return;
+  }
+  const ok = await checkAuth();
+  if(!ok){ showAuth(); return; }
+  await load();
+  await refreshBksStatus();
+})();
+</script>
+</body>
+</html>

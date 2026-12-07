@@ -1,0 +1,23 @@
+{
+  "capital": 0.0,
+  "bonds_value": 0.0,
+  "cash": 0.0,
+  "other": 0.0,
+  "total": 0.0,
+  "positions_count": 0,
+  "bonds_count": 0,
+  "as_of": null,
+  "monthly_coupon_avg": 0.0,
+  "weighted_ytm": null,
+  "nearest_payment": null,
+  "issuers": [],
+  "blocked_issuers": [],
+  "diversification_threshold": 0.1,
+  "structure": {
+    "ofz": 0.0,
+    "corporate": 0.0,
+    "fixed": 0.0,
+    "floater": 0.0
+  },
+  "events": []
+}
