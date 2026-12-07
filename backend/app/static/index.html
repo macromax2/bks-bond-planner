@@ -181,7 +181,10 @@ function setStatus(msg, isErr=false){
 /* ---- живой бэкенд или статический снимок (GitHub Pages) ---- */
 const qsParams = new URLSearchParams(location.search);
 if(qsParams.has('api')) localStorage.setItem('api_base', (qsParams.get('api')||'').trim());
-const API_BASE = (localStorage.getItem('api_base') || '').replace(/\/+$/, '');
+// На GitHub Pages адрес сервера вшивается на этапе сборки (scripts/build-pages.sh),
+// поэтому пользователю не нужно ничего вводить.
+const DEFAULT_API_BASE = (window.__BKS_API_BASE__ || '').replace(/\/+$/, '');
+const API_BASE = (localStorage.getItem('api_base') || DEFAULT_API_BASE || '').replace(/\/+$/, '');
 let STATIC_MODE = false;
 const _snapCache = {};
 
@@ -211,14 +214,23 @@ async function staticApi(path){
 function applyStaticUI(){
   if(!STATIC_MODE) return;
   const banner = document.getElementById('staticBanner');
-  document.getElementById('staticText').innerHTML =
-    'Статическая страница (GitHub Pages) без данных. Чтобы увидеть свой портфель, укажите адрес сервера — ' +
-    'после входа по email и паролю подтянется ваш портфель БКС.';
+  if(DEFAULT_API_BASE){
+    document.getElementById('staticText').innerHTML =
+      'Нет связи с сервером. Проверьте интернет и нажмите «Обновить».';
+    document.getElementById('apiInput').classList.add('hidden');
+    document.getElementById('apiConnectBtn').textContent = 'Повторить';
+  }else{
+    document.getElementById('staticText').innerHTML =
+      'Статическая страница (GitHub Pages) без данных. Чтобы увидеть свой портфель, укажите адрес сервера — ' +
+      'после входа по email и паролю подтянется ваш портфель БКС.';
+    document.getElementById('apiInput').classList.remove('hidden');
+    document.getElementById('apiConnectBtn').textContent = 'Подключить сервер';
+    const saved = localStorage.getItem('api_base') || '';
+    const input = document.getElementById('apiInput');
+    if(input && !input.value) input.value = saved;
+  }
   banner.classList.remove('hidden');
   document.getElementById('bksPanel').classList.add('hidden');
-  const saved = localStorage.getItem('api_base') || '';
-  const input = document.getElementById('apiInput');
-  if(input && !input.value) input.value = saved;
 }
 
 async function detectMode(){
@@ -402,7 +414,7 @@ async function load(){
     const c = await api('/api/dashboard/calendar?months=12');
     calendarMonths = c.months || [];
     if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
-    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : (STATIC_MODE ? 'Нет данных — укажите адрес сервера.' : 'Портфель пуст — подключите БКС.'));
+    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : (STATIC_MODE ? (DEFAULT_API_BASE ? 'Нет связи с сервером.' : 'Нет данных — укажите адрес сервера.') : 'Портфель пуст — подключите БКС.'));
   }catch(e){ setStatus(e.message, true); }
 }
 
@@ -616,7 +628,7 @@ document.getElementById('accountForm').onsubmit = async (e)=>{
 document.getElementById('tabLogin').onclick = ()=> setAuthMode('login');
 document.getElementById('tabRegister').onclick = ()=> setAuthMode('register');
 document.getElementById('apiConnectBtn').onclick = ()=>{
-  const v = document.getElementById('apiInput').value.trim().replace(/\/+$/, '');
+  const v = (document.getElementById('apiInput').value.trim() || DEFAULT_API_BASE).replace(/\/+$/, '');
   if(!v){ localStorage.removeItem('api_base'); location.reload(); return; }
   if(!/^https?:\/\//i.test(v)){ alert('Адрес должен начинаться с http:// или https://'); return; }
   localStorage.setItem('api_base', v);
@@ -673,7 +685,7 @@ document.getElementById('bksSyncBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
   rep.textContent = 'Синхронизация портфеля БКС…';
   try{
-    const r = await api('/api/bks/sync', {method:'POST'});
+    const r = await api('/api/bks/sync?enrich=false', {method:'POST'});
     const parts = [];
     if(r.positions!=null) parts.push(`позиций: ${r.positions}`);
     if(r.trades) parts.push(`сделок: +${r.trades.created}`);

@@ -4,7 +4,8 @@ import logging
 from pathlib import Path
 
 from alembic.config import Config
-from sqlalchemy import inspect
+from alembic.script import ScriptDirectory
+from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from alembic import command
@@ -54,3 +55,31 @@ async def upgrade_head(engine: AsyncEngine) -> None:
             command.upgrade(alembic_config(sync_conn), "head")
 
         await conn.run_sync(do_upgrade)
+
+
+def head_revision() -> str | None:
+    return ScriptDirectory.from_config(alembic_config()).get_current_head()
+
+
+async def applied_revision(engine: AsyncEngine) -> str | None:
+    def has_version(conn) -> bool:
+        return inspect(conn).has_table("alembic_version")
+
+    async with engine.connect() as conn:
+        if not await conn.run_sync(has_version):
+            return None
+        return await conn.scalar(text("SELECT version_num FROM alembic_version"))
+
+
+async def is_behind_head(engine: AsyncEngine) -> bool:
+    """Дешёвая проверка: нужно ли прогонять alembic на старте.
+
+    Serverless-среда поднимает много инстансов; полный create_all + upgrade
+    на каждом холодном старте создаёт лишние блокировки, поэтому миграции
+    запускаются только когда версия схемы отстаёт от кода.
+    """
+    current = await applied_revision(engine)
+    if current is None:
+        return True
+    return current != head_revision()
+

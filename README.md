@@ -170,13 +170,13 @@ git -C pages push -f origin "HEAD:gh-pages"   # ветка gh-pages в этом 
 Origin `https://macromax2.github.io` уже разрешён в CORS. Источник страницы — копия
 `backend/app/static/index.html` (скрипт `build-pages.sh` копирует её автоматически).
 
-Публичный сервер (доступ с любого устройства):
+Публичный сервер (доступ с любого устройства) — уже развёрнут:
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/macromax2/bks-bond-planner)
+- приложение: https://bks-bond-planner.vercel.app
+- страница: https://macromax2.github.io/bks-bond-planner/ (адрес сервера вшит)
 
-Пошагово (Neon + Render, бесплатно): `docs/deploy.md`.
+Подробности, переменные окружения и обновление: `docs/deploy.md`.
 
 ## План доработок
 
 - Подтягивание live-котировок в UI без ручного обогащения (сейчас — по кнопке/расписанию).
-- PostgreSQL-вариант (`DATABASE_URL=postgresql+asyncpg://...`), Alembic-миграции под него.

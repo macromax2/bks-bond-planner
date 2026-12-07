@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -49,7 +50,14 @@ class Settings(BaseSettings):
                 v = "postgresql+asyncpg://" + v[len(prefix):]
                 break
         if v.startswith("postgresql+asyncpg://"):
-            v = v.replace("sslmode=", "ssl=")
+            parts = urlsplit(v)
+            params = [
+                ("ssl" if key == "sslmode" else key, value)
+                for key, values in parse_qs(parts.query).items()
+                if key != "channel_binding"  # Neon добавляет его, asyncpg не понимает
+                for value in values
+            ]
+            v = urlunsplit(parts._replace(query=urlencode(params)))
         return v
 
     @property

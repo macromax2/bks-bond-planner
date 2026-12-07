@@ -1,89 +1,84 @@
 # Публичный сервер (доступ из интернета)
 
-Цель: открыл ссылку с любого устройства → зарегистрировался по email → один раз
-вставил refresh-токен БКС → портфель работает, токен больше не вводится.
+Развёрнуто и работает:
 
-Понадобятся два бесплатных аккаунта (карта не нужна):
+- **Приложение:** https://bks-bond-planner.vercel.app (Vercel, бесплатный план)
+- **База:** Neon Postgres (подключена через маркетплейс Vercel, бесплатный план)
+- **Публичная страница:** https://macromax2.github.io/bks-bond-planner/
+  (адрес сервера вшит в страницу, вводить его не нужно)
 
-- **Neon** — база данных Postgres (бесплатно, без срока действия);
-- **Render** — сервер приложения (бесплатный web-сервис, HTTPS из коробки).
+Схема: браузер → Vercel (HTTPS) → Neon (Postgres). Токен БКС хранится в базе
+в зашифрованном виде (Fernet, ключ выводится из `SECRET_KEY`).
 
-Всё уже подготовлено: `Dockerfile` слушает `$PORT`, `render.yaml` описывает сервис,
-`DATABASE_URL` можно вставлять строкой Neon как есть (`postgresql://...?sslmode=require`).
+## Как пользоваться
 
-## Шаг 1. База данных Neon (2 минуты)
+1. Открыть https://macromax2.github.io/bks-bond-planner/
+2. «Регистрация» → почта и пароль (минимум 8 символов).
+3. В блоке «Подключение БКС» вставить refresh-токен (права только «чтение»),
+   нажать «Подключить», затем «Синхронизировать».
+4. Обновить страницу — портфель загрузится сам. Токен больше вводить не нужно.
 
-1. https://neon.tech → Sign up (проще через GitHub).
-2. Create project → регион **Frankfurt** (ближе к Render).
-3. На странице проекта нажмите **Connect** и скопируйте строку вида:
-   ```
-   postgresql://user:password@ep-xxx.eu-central-1.aws.neon.tech/neondb?sslmode=require
-   ```
-   Пароль показывается один раз — сохраните строку.
+## Переменные окружения (Vercel → Project → Settings → Environment Variables)
 
-## Шаг 2. Сервер Render (2 минуты)
+| Переменная | Значение |
+|---|---|
+| `DATABASE_URL` | выдаётся автоматически интеграцией Neon |
+| `APP_ENV` | `production` (отключает вход без пароля) |
+| `SECRET_KEY` | стабильная случайная строка; **менять нельзя** — от неё зависит расшифровка токена БКС |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `10080` (сессия 7 дней) |
+| `ENABLE_SCHEDULER` | `false` (serverless: синхронизация по кнопке) |
+| `CORS_ORIGINS` | `["https://macromax2.github.io"]` |
 
-1. Откройте кнопку деплоя:
-   **https://render.com/deploy?repo=https://github.com/macromax2/bks-bond-planner**
-2. Войдите через GitHub (доступ к репозиторию `bks-bond-planner`).
-3. Render прочитает `render.yaml` и спросит `DATABASE_URL` — вставьте строку из Neon.
-4. Нажмите **Apply / Deploy** и дождитесь статуса **Live** (2–5 минут).
+`SECRET_KEY` сохранён локально в `.vercel-secrets.txt` (в git не попадает).
 
-Получите адрес вида:
-
-```
-https://bks-bond-planner.onrender.com
-```
-
-Проверка: `https://bks-bond-planner.onrender.com/api/health` → `{"status":"ok",...}`.
-
-## Шаг 3. Подключить адрес к GitHub Pages
-
-1. Откройте https://macromax2.github.io/bks-bond-planner/
-2. В поле «Подключить сервер» вставьте `https://bks-bond-planner.onrender.com`
-   и нажмите «Подключить сервер».
-3. Зарегистрируйтесь по email, войдите.
-4. В блоке «Подключение БКС» вставьте refresh-токен (права только на чтение)
-   и нажмите «Синхронизировать».
-
-Готово. При следующем входе портфель загрузится сам, токен вводить не нужно.
-
-## Как это устроено
-
-- Браузер общается с Render по HTTPS; токен БКС лежит в Postgres в зашифрованном
-  виде (Fernet). Ключ шифрования выводится из `SECRET_KEY`, который Render
-  генерирует один раз.
-- **Не меняйте `SECRET_KEY`** после подключения БКС: иначе сохранённый токен
-  станет нечитаемым и его придётся вставить заново.
-- На бесплатном Render сервис засыпает после ~15 минут простоя: первый запрос
-  после паузы может занять 30–60 секунд.
-- Планировщик на free-плане выключен (`ENABLE_SCHEDULER=false`): синхронизация
-  запускается кнопкой в интерфейсе. Если нужен автоматический синк — переведите
-  сервис на платный план и включите переменную.
-
-## Вариант с Fly.io (платно, ~$2–3/мес)
-
-Если не хотите cold start и нужен SQLite на диске:
+## Обновление приложения
 
 ```bash
-fly launch --no-deploy --name bks-planner-<суффикс>
-fly volumes create data --size 1
-fly secrets set APP_ENV=production SECRET_KEY=... \
-  DATABASE_URL=sqlite+aiosqlite:////app/backend/data/app.db
-fly deploy
+cd "/Users/aleksandr/Documents/сервис бкс"
+~/Library/Application\ Support/com.vercel.cli/bin/vercel deploy --prod
 ```
 
-В `fly.toml`:
+Первый деплой из пустого репозитория удобнее делать через CLI (так и сделано):
 
-```toml
-[mounts]
-  source = "data"
-  destination = "/app/backend/data"
+```bash
+vercel link --yes --project bks-bond-planner
+vercel install neon --name bks-db      # база + DATABASE_URL
 ```
 
-## Ограничения
+## Обновление публичной страницы
 
-- SQLite-вариант (локально/Fly) — один инстанс приложения.
-- Нет подтверждения email и восстановления пароля; для личного использования ок.
-- Регистрация открыта. Если нужно закрыть — уберите кнопку «Регистрация» в UI
-  и создавайте аккаунты вручную.
+```bash
+./scripts/build-pages.sh              # адрес сервера вшивается автоматически
+git -C pages add -A && git -C pages commit -m "empty"
+git -C pages push -f origin HEAD:gh-pages
+```
+
+Переопределить адрес сервера: `API_BASE=https://... ./scripts/build-pages.sh`.
+
+## Ограничения бесплатного плана
+
+- Функция засыпает после простоя: первый запрос может занять 5–15 секунд.
+- Лимит выполнения — 60 секунд. Поэтому синхронизация идёт без MOEX
+  (`?enrich=false`), а котировки обновляются отдельной кнопкой «MOEX».
+- Планировщик выключен: автосинка по расписанию нет.
+
+## Если нужен «всегда включённый» сервер
+
+VPS (Timeweb/Beget, ~200–300 ₽/мес) или Fly.io (~$2–3/мес):
+
+```bash
+docker build -t bks-planner .
+docker run -d --restart=always -p 8000:8000 \
+  -e APP_ENV=production -e SECRET_KEY=... \
+  -v $PWD/backend/data:/app/backend/data bks-planner
+```
+
+Перед Caddy/nginx проксируйте HTTPS на `127.0.0.1:8000`.
+В этом варианте можно включить `ENABLE_SCHEDULER=true` и использовать SQLite.
+
+## Безопасность
+
+- Регистрация открыта — для личного использования ок. Чтобы закрыть,
+  уберите кнопку «Регистрация» и создавайте аккаунты вручную.
+- Нет подтверждения email и восстановления пароля.
+- Токен БКС — только на чтение, в базе зашифрован, в браузер не отдаётся.

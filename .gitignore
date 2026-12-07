@@ -37,3 +37,7 @@ backend/data/*
 
 # сгенерированная статическая страница (push идёт в ветку gh-pages)
 pages/
+.vercel
+.env*
+
+.vercel-secrets.txt

@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sqlalchemy import text
 
 import app.models  # noqa: F401
 from app.api import advisor, auth, bks, dashboard, portfolio
@@ -15,21 +16,64 @@ from app.db.session import SessionLocal, engine
 
 logger = logging.getLogger(__name__)
 
+# Serverless: несколько холодных стартов могут одновременно создавать таблицы.
+# Блокировка Postgres сериализует инициализацию схемы.
+SCHEMA_LOCK_ID = 748120395
+
+
+async def _schema_exists() -> bool:
+    from sqlalchemy import inspect
+
+    async with engine.connect() as conn:
+        return await conn.run_sync(lambda sync_conn: inspect(sync_conn).has_table("users"))
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    settings.data_dir  # noqa: B018 — ensure data dir exists
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    try:
-        from app.db.migrations import stamp_if_unversioned, upgrade_head
+    is_postgres = settings.database_url.startswith("postgresql")
+    if settings.database_url.startswith("sqlite"):
+        settings.data_dir  # noqa: B018 — ensure data dir exists (только для SQLite)
 
-        stamped = await stamp_if_unversioned(engine)
-        if not stamped:
-            # существующая БД: применяем новые миграции (новые колонки positions и т.п.)
-            await upgrade_head(engine)
-    except Exception:  # noqa: BLE001
-        logger.exception("alembic upgrade failed (schema still created via create_all)")
+    from app.db.migrations import (
+        applied_revision,
+        head_revision,
+        stamp_if_unversioned,
+        upgrade_head,
+    )
+
+    fresh_db = not await _schema_exists()
+    current_revision = None if fresh_db else await applied_revision(engine)
+    needs_init = fresh_db or current_revision is None
+    needs_upgrade = not needs_init and current_revision != head_revision()
+
+    if needs_init or needs_upgrade:
+        lock_conn = None
+        if is_postgres:
+            lock_conn = await engine.connect()
+            await lock_conn.execute(
+                text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": SCHEMA_LOCK_ID}
+            )
+            await lock_conn.commit()
+        try:
+            if needs_init:
+                # create_all(checkfirst) досоздаёт недостающие таблицы,
+                # затем фиксируем версию схемы, чтобы дальше работали миграции.
+                async with engine.begin() as conn:
+                    await conn.run_sync(Base.metadata.create_all)
+                await stamp_if_unversioned(engine)
+            else:
+                await upgrade_head(engine)
+        except Exception:  # noqa: BLE001
+            logger.exception("schema init failed (tables may still be created via create_all)")
+        finally:
+            if lock_conn is not None:
+                try:
+                    await lock_conn.execute(
+                        text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": SCHEMA_LOCK_ID}
+                    )
+                    await lock_conn.commit()
+                finally:
+                    await lock_conn.close()
 
     if settings.app_env == "testing":
         # тестовый портфель: только для pytest, в рабочем приложении не используется
@@ -41,12 +85,14 @@ async def lifespan(_: FastAPI):
     from app.workers.scheduler import setup_scheduler
 
     sched = setup_scheduler()
-    sched.start()
+    if settings.enable_scheduler:
+        sched.start()
     yield
-    try:
-        sched.shutdown(wait=False)
-    except Exception:  # noqa: BLE001
-        pass
+    if settings.enable_scheduler:
+        try:
+            sched.shutdown(wait=False)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
