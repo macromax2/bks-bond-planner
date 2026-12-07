@@ -402,7 +402,7 @@ async function load(){
     const c = await api('/api/dashboard/calendar?months=12');
     calendarMonths = c.months || [];
     if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
-    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : 'Данные загружены.');
+    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : (STATIC_MODE ? 'Нет данных — укажите адрес сервера.' : 'Портфель пуст — подключите БКС.'));
   }catch(e){ setStatus(e.message, true); }
 }
 
