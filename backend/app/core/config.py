@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     secret_key: str = "change-me-in-prod"
     encryption_key: str = ""  # base64 urlsafe 32-byte key for Fernet; generated fallback in dev
     algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
+    access_token_expire_minutes: int = 10080  # 7 дней: личный кабинет, чтобы не перелогиниваться
     refresh_token_expire_days: int = 30
 
     database_url: str = "sqlite+aiosqlite:///./data/app.db"

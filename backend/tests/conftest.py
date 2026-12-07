@@ -29,7 +29,9 @@ def client() -> TestClient:
 
 @pytest.fixture(scope="session")
 def auth_token(client: TestClient) -> str:
-    r = client.post("/api/auth/session")
+    from app.services.sample_data import SAMPLE_EMAIL, SAMPLE_PASSWORD
+
+    r = client.post("/api/auth/login", json={"email": SAMPLE_EMAIL, "password": SAMPLE_PASSWORD})
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
 

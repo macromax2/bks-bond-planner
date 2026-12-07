@@ -18,7 +18,7 @@ from app.models.coupon_schedule import CouponSchedule
 from app.models.position import Position
 from app.models.user import User
 
-SAMPLE_EMAIL = "owner@local"
+SAMPLE_EMAIL = "owner@example.com"
 SAMPLE_PASSWORD = "local-owner"
 
 SAMPLE_BONDS = [

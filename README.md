@@ -40,15 +40,15 @@ cp ../.env.example ../.env
 uvicorn app.main:app --host 0.0.0.0 --port 8010
 ```
 
-Откройте http://127.0.0.1:8010 — сессия создаётся автоматически (single-user режим).
-Подключите БКС: вставьте refresh token и нажмите «Подключить», затем «Синхронизировать».
+Откройте http://127.0.0.1:8010 — войдите по email и паролю или зарегистрируйтесь.
+Портфель и токен БКС привязываются к аккаунту: токен вводится один раз и хранится зашифрованным.
 С телефона/другого ПК в той же Wi-Fi: http://<IP-Mac>:8010 (см. `./scripts/status.sh`).
 
 ## Тесты, линтер, миграции
 
 ```bash
 cd backend && source .venv/bin/activate
-python -m pytest tests -q     # 38 тестов: API, портфель, MOEX, BKS-синк, alembic
+python -m pytest tests -q     # 40 тестов: API, аккаунты, портфель, MOEX, BKS-синк, alembic
 ruff check app tests          # стиль/ошибки
 
 # миграции
@@ -103,7 +103,8 @@ git add -A && git commit -m "описание" && git push origin main
 ## Основные API
 
 - `GET /api/health`
-- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/session`, `GET /api/auth/me`
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/auth/me`
+- `POST /api/auth/session` — только вне production (локальный быстрый вход)
 - `GET /api/dashboard/summary`, `GET /api/dashboard/calendar?months=12`,
   `GET /api/dashboard/calendar/weeks?weeks=52`
 - `GET /api/portfolio/positions`, `GET /api/portfolio/transactions?kind=`, `POST /api/portfolio/enrich`
@@ -114,7 +115,9 @@ git add -A && git commit -m "описание" && git push origin main
 
 - Не коммитьте `.env` и БД.
 - Refresh token БКС хранится только зашифрованно (Fernet по `ENCRYPTION_KEY`), API только на чтение (`trade-api-read`).
-- Перед публичным деплоем смените `SECRET_KEY`/`ENCRYPTION_KEY`, ограничьте CORS и доступ к порту.
+- Аккаунты: email + пароль (bcrypt), токен БКС привязан к пользователю; `PATCH /api/auth/me` меняет почту/пароль.
+- `POST /api/auth/session` (вход без пароля) работает только при `APP_ENV != production` — на публичном сервере он отключён.
+- Перед публичным деплоем смените `SECRET_KEY`/`ENCRYPTION_KEY`, ограничьте CORS и доступ к порту, включите HTTPS.
 
 ## Синхронизация БКС: нюансы
 
@@ -144,24 +147,30 @@ git add -A && git commit -m "описание" && git push origin main
 
 ## GitHub Pages (статическая страница)
 
-Публичная статическая страница: **https://macromax2.github.io/bks-bond-planner/**
+Публичная страница: **https://macromax2.github.io/bks-bond-planner/**
+
+На странице **нет данных портфеля** — только интерфейс с нулевой сводкой.
+Это сделано намеренно: публичный репозиторий не должен содержать чей-либо портфель.
 
 ```bash
-./scripts/build-pages.sh        # снимок данных из работающего бэкенда -> pages/
-git -C pages init && git -C pages add -A
-git -C pages commit -m "обновление снимка"
-git -C pages push -f origin gh-pages   # ветка gh-pages в этом же репо
+./scripts/build-pages.sh        # пустая страница без данных -> pages/
+git -C pages add -A
+git -C pages commit -m "empty"
+git -C pages push -f origin "HEAD:gh-pages"   # ветка gh-pages в этом же репо
 ```
 
-Страница работает в двух режимах:
+Как пользователь видит свой портфель:
 
-1. **Статический** — данные из `pages/data/*.json` (сводка и купонный календарь);
-   панель БКС отключена, синк требует бэкенда.
-2. **С живым бэкендом** — добавьте к адресу `?api=http://<адрес>:8010`
-   (бэкенд должен быть запущен; origin `https://macromax2.github.io` уже в CORS).
+1. Поднимает бэкенд (локально или на своём сервере).
+2. На странице вводит адрес сервера в поле «Подключить сервер» (или `?api=https://...`).
+3. Регистрируется по email и входит.
+4. Один раз вставляет refresh-токен БКС в панели «Подключение БКС».
+   Токен хранится на сервере зашифрованным и привязан к аккаунту — повторно вводить не нужно.
 
-Источник страницы — копия `backend/app/static/index.html` (скрипт `build-pages.sh`
-копирует её автоматически), поэтому UI всегда идентичен локальной версии.
+Origin `https://macromax2.github.io` уже разрешён в CORS. Источник страницы — копия
+`backend/app/static/index.html` (скрипт `build-pages.sh` копирует её автоматически).
+
+Публичный сервер (доступ с любого устройства): пошагово в `docs/deploy.md`.
 
 ## План доработок
 

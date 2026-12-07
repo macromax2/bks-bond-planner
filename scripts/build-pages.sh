@@ -1,40 +1,76 @@
 #!/usr/bin/env bash
-# Сборка статической страницы (GitHub Pages) из работающего бэкенда.
-# Использование: ./scripts/build-pages.sh [API_BASE]
-#   API_BASE — адрес живого бэкенда, по умолчанию http://127.0.0.1:8010
-# Результат: папка pages/ (index.html + data/*.json) — её можно пушить в
-# публичный репозиторий portfolio-site.
+# Сборка статической страницы (GitHub Pages) — ПУСТОЙ дашборд без данных.
+#
+# Публичная страница не должна содержать чей-либо реальный портфель: здесь
+# генерируются только нулевые заглушки. Живые данные появляются в браузере
+# пользователя после входа по email/паролю на его сервере.
+#
+# Использование: ./scripts/build-pages.sh
+# Результат: pages/ (index.html + пустые data/*.json) — пушится в ветку gh-pages.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-API="${1:-http://127.0.0.1:8010}"
 OUT="$ROOT/pages"
 
-echo "Снимок данных с $API ..."
+echo "Сборка пустой страницы GitHub Pages ..."
 mkdir -p "$OUT/data"
 
-TOKEN=$(curl -sf -X POST "$API/api/auth/session" | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
-AUTH=(-H "Authorization: Bearer $TOKEN")
+python3 - "$OUT" <<'PY'
+import datetime
+import json
+import pathlib
+import sys
 
-fetch() { # fetch <path> <file>
-  curl -sf "${AUTH[@]}" "$API$1" > "$OUT/data/$2"
-  echo "  data/$2 ($(wc -c < "$OUT/data/$2" | tr -d ' ') байт)"
+out = pathlib.Path(sys.argv[1])
+data = out / "data"
+data.mkdir(parents=True, exist_ok=True)
+
+# Старые файлы демо/советника больше не нужны.
+for name in ("advisor.json", "plan.json", "settings.json"):
+    p = data / name
+    if p.exists():
+        p.unlink()
+
+summary = {
+    "capital": 0.0,
+    "bonds_value": 0.0,
+    "cash": 0.0,
+    "other": 0.0,
+    "total": 0.0,
+    "positions_count": 0,
+    "bonds_count": 0,
+    "as_of": None,
+    "monthly_coupon_avg": 0.0,
+    "weighted_ytm": None,
+    "nearest_payment": None,
+    "issuers": [],
+    "blocked_issuers": [],
+    "diversification_threshold": 0.1,
+    "structure": {"ofz": 0.0, "corporate": 0.0, "fixed": 0.0, "floater": 0.0},
+    "events": [],
 }
 
-fetch "/api/dashboard/summary"                       summary.json
-fetch "/api/dashboard/calendar?months=12"           calendar.json
-fetch "/api/dashboard/calendar/weeks?weeks=52"    calendar_weeks.json
-fetch "/api/advisor/recommendations"                advisor.json
-fetch "/api/settings"                                settings.json
-fetch "/api/advisor/plan?target_monthly_coupon=50000&horizon_months=12&monthly_contribution=15000&assumed_ytm=14" plan.json
+today = datetime.date.today()
+start = today - datetime.timedelta(days=today.weekday())
+end = start + datetime.timedelta(days=7 * 52 - 1)
+weeks = {
+    "weeks": [],
+    "from": start.isoformat(),
+    "to": end.isoformat(),
+    "total": 0.0,
+    "payment_weeks": 0,
+    "weeks_count": 52,
+}
 
-python3 - "$OUT" <<'PY'
-import json, sys, datetime, pathlib
-out = pathlib.Path(sys.argv[1])
-(out / "data" / "meta.json").write_text(json.dumps({
+(data / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+(data / "calendar.json").write_text(json.dumps({"months": []}, ensure_ascii=False, indent=2), encoding="utf-8")
+(data / "calendar_weeks.json").write_text(json.dumps(weeks, ensure_ascii=False, indent=2), encoding="utf-8")
+(data / "meta.json").write_text(json.dumps({
     "exported_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-    "source": "BKS Bond Planner (снимок данных)",
+    "source": "BKS Bond Planner (пустой дашборд, без данных)",
 }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+print("  data/summary.json, calendar.json, calendar_weeks.json — нулевые")
 PY
 
 cp "$ROOT/backend/app/static/index.html" "$OUT/index.html"
@@ -43,19 +79,24 @@ touch "$OUT/.nojekyll"
 cat > "$OUT/README.md" <<'MD'
 # BKS Bond Planner — статическая страница
 
-Публичная (демо) страница: https://macromax2.github.io/bks-bond-planner/
+Публичная страница: https://macromax2.github.io/bks-bond-planner/
 
-- `index.html` — UI (копия `backend/app/static/index.html`);
-- `data/*.json` — снимок данных демо-портфеля, экспортится скриптом
-  `scripts/build-pages.sh` из работающего бэкенда.
+Здесь **нет данных портфеля** — только интерфейс. Пустая страница показывает
+нулевую сводку и пустой календарь; это нормально и безопасно.
 
-Режимы работы страницы:
-1. **Статический** — данные из `data/` (логика советника считается в браузере).
-2. **С живым бэкендом** — добавьте к адресу `?api=http://<адрес>:8010`
-   (нужен запущенный бэкенд и CORS, см. README основного репозитория).
+Чтобы увидеть свой портфель:
 
-Обновление снимка: `./scripts/build-pages.sh` в основном репозитории,
-затем `git -C pages add -A && git -C pages commit -m "data" && git -C pages push -f origin gh-pages`.
+1. Запустите бэкенд (локально или на своём сервере).
+2. На странице введите адрес сервера в поле «Подключить сервер»
+   (или откройте `?api=https://ваш-сервер`).
+3. Зарегистрируйтесь по email и войдите.
+4. Один раз вставьте refresh-токен БКС в блоке «Подключение БКС» и нажмите
+   «Синхронизировать». Токен хранится на сервере зашифрованным и привязан к
+   почте — при следующем входе вводить его не нужно.
+
+Обновление страницы: `./scripts/build-pages.sh` в основном репозитории,
+затем `git -C pages add -A && git -C pages commit -m "empty"` и
+`git -C pages push -f origin HEAD:gh-pages`.
 MD
 
-echo "Готово: $OUT"
+echo "Готово: $OUT (без данных)"

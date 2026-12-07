@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Optional
+
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -9,8 +11,15 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    # не EmailStr: в существующей локальной БД могут быть адреса вида demo@bks.local
+    email: str = Field(min_length=3, max_length=254)
     password: str
+
+
+class AccountUpdate(BaseModel):
+    current_password: str
+    email: Optional[EmailStr] = None
+    new_password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 class TokenResponse(BaseModel):
@@ -20,7 +29,7 @@ class TokenResponse(BaseModel):
 
 class UserOut(BaseModel):
     id: int
-    email: EmailStr
+    email: str
     is_active: bool
     has_bks_token: bool = False
 
