@@ -16,7 +16,12 @@ def test_index_served(client: TestClient):
 
 
 def test_requires_auth(client: TestClient):
-    for path in ("/api/portfolio/positions", "/api/dashboard/summary", "/api/advisor/recommendations"):
+    for path in (
+        "/api/portfolio/positions",
+        "/api/portfolio/bond?key=RU000A000000",
+        "/api/dashboard/summary",
+        "/api/advisor/recommendations",
+    ):
         r = client.get(path)
         assert r.status_code in (401, 403), f"{path} -> {r.status_code}"
 
@@ -41,6 +46,35 @@ def test_positions_and_transactions(client: TestClient, auth: dict[str, str]):
     r = client.get("/api/portfolio/transactions", headers=auth)
     assert r.status_code == 200
     assert isinstance(r.json(), list)
+
+
+def test_bond_card(client: TestClient, auth: dict[str, str]):
+    r = client.get("/api/portfolio/positions", headers=auth)
+    positions = r.json()
+    bond = next((p for p in positions if p["kind"] == "bond"), None)
+    assert bond, "в тестовом портфеле должна быть облигация"
+
+    key = bond["isin"] or bond["ticker"]
+    r = client.get("/api/portfolio/bond", params={"key": key}, headers=auth)
+    assert r.status_code == 200, r.text
+    card = r.json()
+    assert card["kind"] == "bond"
+    assert card["quantity"] > 0
+    assert card["value"] > 0
+    assert card["meta"] is not None, "должны быть метаданные MOEX"
+    assert card["coupon"]["future"]["count"] > 0, "по графику есть будущие купоны"
+    assert card["coupon"]["upcoming"][0]["amount"] > 0
+    assert card["stats"]["invested"] is not None
+    assert isinstance(card["positions"], list) and card["positions"]
+
+    # по тикеру (SECID) карточка тоже находится
+    ticker = card["ticker"]
+    if ticker and ticker != key:
+        r = client.get("/api/portfolio/bond", params={"key": ticker}, headers=auth)
+        assert r.status_code == 200, r.text
+
+    r = client.get("/api/portfolio/bond", params={"key": "RU0000000000"}, headers=auth)
+    assert r.status_code == 404
 
 
 def test_settings_roundtrip(client: TestClient, auth: dict[str, str]):

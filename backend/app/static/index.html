@@ -536,9 +536,12 @@ function renderPositions(list, s){
     const value = p.current_value != null ? p.current_value : ((p.current_price || 0) + (p.accrued_income || 0)) * (p.quantity || 0);
     const share = total ? Math.max(0, Math.min(100, value / total * 100)) : 0;
     const sub = [p.issuer, p.ticker, p.isin && p.isin !== p.ticker ? p.isin : null].filter(Boolean).map(esc).join(' · ');
-    return `<tr class="border-t border-slate-100 align-top">
+    const key = p.isin || p.ticker || '';
+    const clickable = !isCash && !!key;
+    const cls = 'border-t border-slate-100 align-top' + (clickable ? ' cursor-pointer hover:bg-slate-50' : '');
+    return `<tr ${clickable ? `data-key="${esc(key)}" onclick="openBondCard(this.dataset.key)"` : ''} class="${cls}">
       <td class="px-3 py-3">
-        <div class="font-medium text-slate-900">${esc(p.name || p.ticker)}</div>
+        <div class="font-medium text-slate-900">${esc(p.name || p.ticker)}${clickable ? '<span class="ml-1.5 text-slate-300">›</span>' : ''}</div>
         <div class="text-xs text-slate-500">${sub}</div>
       </td>
       <td class="px-3 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${kindCls[p.kind]||kindCls.other}">${esc(kindLabel[p.kind]||kindLabel.other)}</span></td>
@@ -567,7 +570,165 @@ function renderPositions(list, s){
         <tbody>${rows}</tbody>
       </table>
     </div>
-    <div class="mt-3 text-xs text-slate-500">Стоимость = цена × количество + НКД (данные БКС, снимок T+1). Денежные средства показаны отдельной строкой; отрицательный остаток — маржинальный долг.</div>`;
+    <div class="mt-3 text-xs text-slate-500">Стоимость = цена × количество + НКД (данные БКС, снимок T+1). Денежные средства показаны отдельной строкой; отрицательный остаток — маржинальный долг. Клик по бумаге открывает карточку: НКД, выплаты, сроки и доходность.</div>`;
+}
+
+/* ---- карточка бумаги (клик по строке портфеля) ---- */
+function statCell(label, value, hint){
+  return `<div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+    <div class="text-[11px] uppercase tracking-wide text-slate-400">${label}</div>
+    <div class="mt-1 text-lg font-semibold leading-6">${value}</div>
+    ${hint ? `<div class="mt-0.5 text-[11px] leading-4 text-slate-500">${hint}</div>` : ''}
+  </div>`;
+}
+
+async function openBondCard(key){
+  const m = document.getElementById('modal');
+  document.getElementById('modalTitle').textContent = 'Карточка бумаги';
+  document.getElementById('modalSub').textContent = key;
+  document.getElementById('modalBody').innerHTML =
+    '<div class="rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">Загружаем данные по бумаге…</div>';
+  m.classList.remove('hidden'); m.classList.add('flex');
+  try{
+    const d = await api('/api/portfolio/bond?key=' + encodeURIComponent(key));
+    renderBondCard(d);
+  }catch(e){
+    document.getElementById('modalBody').innerHTML =
+      `<div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">${esc(e.message)}</div>`;
+  }
+}
+
+function renderBondCard(d){
+  document.getElementById('modalTitle').textContent = d.name || d.ticker || 'Карточка бумаги';
+  document.getElementById('modalSub').textContent =
+    [d.issuer, d.isin || d.ticker].filter(Boolean).join(' · ');
+
+  const total = (summaryData && typeof summaryData.total === 'number') ? summaryData.total : null;
+  const share = (total && d.value) ? Math.min(100, d.value / total * 100) : null;
+  const m = d.meta || {};
+  const c = d.coupon || null;
+  const isBond = d.kind === 'bond';
+
+  const cells = [];
+  cells.push(statCell('Цена', fmtRub(d.current_price),
+    d.average_price != null ? `покупка: ${fmtRub(d.average_price)}` : ''));
+  if(isBond && d.aci != null){
+    cells.push(statCell('НКД', fmtRub(d.aci),
+      d.aci_total != null ? `на позицию: ${fmtRub(d.aci_total)}` : 'на одну бумагу'));
+  }
+  cells.push(statCell('Стоимость', fmtRub(d.value),
+    `${fmtNum(d.quantity)} шт.${share != null ? ` · ${share.toFixed(1)}% портфеля` : ''}`));
+  if(d.stats && d.stats.profit != null){
+    cells.push(statCell('Доход', fmtRub(d.stats.profit),
+      `вложено ${fmtRub(d.stats.invested)} · выплат получено ${fmtRub(d.stats.received)}`));
+  }else if(d.average_price != null && d.current_price != null && d.average_price){
+    const diff = d.current_price - d.average_price;
+    cells.push(statCell('Цена к покупке', fmtRub(diff), fmtPct(diff / d.average_price * 100)));
+  }
+
+  let html = `<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">${cells.join('')}</div>`;
+
+  if(isBond && c){
+    const lastPay = (d.payments || [])[0];
+    const couponHint = [
+      m.coupon_percent != null ? fmtPct(m.coupon_percent) : null,
+      m.coupon_period ? `каждые ${m.coupon_period} дн.` : null,
+      m.coupon_type === 'floater' ? 'плавающий' : null,
+    ].filter(Boolean).join(' · ');
+    html += `
+    <div class="mt-5">
+      <div class="mb-2 text-sm font-semibold text-slate-700">Купоны</div>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        ${statCell('Выплачено', `${c.paid.count} выплат(ы)`,
+          c.paid.count ? `${fmtRub(c.paid.amount)} · последняя ${fmtDate(lastPay && lastPay.date)}` : 'по операциям БКС пока ничего не приходило')}
+        ${statCell('Осталось выплат', `${c.future.count} выплат(ы)`,
+          `${fmtRub(c.future.amount)} до погашения${c.next ? ` · ближайшая ${fmtDate(c.next.date)}` : ''}`)}
+        ${statCell('Купон', m.coupon_value != null ? fmtRub(m.coupon_value) : '—', couponHint || 'по данным MOEX')}
+      </div>
+      ${c.since_purchase && c.since_purchase.count ? `
+      <div class="mt-2 text-xs text-slate-500">С момента покупки (${fmtDate(c.since_purchase.date)}) по графику прошло ${c.since_purchase.count} выплат(ы) на ${fmtRub(c.since_purchase.amount)}.</div>` : ''}
+    </div>`;
+  }
+
+  if(isBond && d.meta){
+    const typeLabel = {fixed:'фиксированный', floater:'плавающий', variable:'переменный'}[m.coupon_type] || 'по графику MOEX';
+    const daysLeft = m.maturity_date
+      ? Math.max(0, Math.round((new Date(m.maturity_date) - Date.now()) / 86400000))
+      : null;
+    const specs = [
+      ['Номинал', m.nominal != null ? `${fmtRub(m.nominal)}${m.faceunit && m.faceunit !== 'SUR' ? ' ' + esc(m.faceunit) : ''}` : '—'],
+      ['Погашение', m.maturity_date ? `${fmtDate(m.maturity_date)}${daysLeft != null ? ` · через ${fmtNum(daysLeft)} дн.` : ''}` : '—'],
+      ['Оферта', m.offer_date ? fmtDate(m.offer_date) : 'нет'],
+      ['Доходность (YTM)', m.ytm != null ? fmtPct(m.ytm) : '—'],
+      ['Длительность', m.duration != null ? `${fmtNum(Math.round(m.duration))} дн.` : '—'],
+      ['Тип купона', esc(typeLabel)],
+      ['Рейтинг', m.rating ? esc(m.rating) : '—'],
+      ['Цена MOEX', m.market_price != null ? fmtRub(m.market_price) : '—'],
+      ['Ликвидность', m.trades_count != null
+        ? `${fmtNum(m.trades_count)} сделок/сут.${m.traded_value ? ` · оборот ${fmtRub0(m.traded_value)}` : ''}`
+        : '—'],
+    ];
+    html += `<div class="mt-5 grid grid-cols-2 gap-x-5 gap-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-3 lg:grid-cols-5">
+      ${specs.map(([k, v]) => `<div><div class="text-[11px] text-slate-400">${k}</div><div class="font-medium">${v}</div></div>`).join('')}
+    </div>`;
+  }
+
+  if(isBond && c && (c.upcoming || []).length){
+    html += `<div class="mt-5">
+      <div class="mb-2 text-sm font-semibold text-slate-700">Будущие выплаты (на ваш объём)</div>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        ${c.upcoming.map(u => `<div class="flex justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm">
+          <span class="text-slate-600">${fmtDate(u.date)}</span><span class="font-medium">${fmtRub(u.amount)}</span></div>`).join('')}
+      </div>
+      ${c.future.count > c.upcoming.length
+        ? `<div class="mt-1 text-xs text-slate-400">…и ещё ${c.future.count - c.upcoming.length} выплат(ы) до погашения.</div>` : ''}
+    </div>`;
+  }
+
+  if(isBond){
+    const pays = d.payments || [];
+    html += `<div class="mt-5">
+      <div class="mb-2 text-sm font-semibold text-slate-700">Поступившие выплаты</div>
+      ${pays.length ? `
+      <div class="overflow-x-auto"><table class="min-w-full text-sm">
+        <thead><tr class="text-left text-slate-500">
+          <th class="px-3 py-2 font-medium">Дата</th><th class="px-3 py-2 font-medium">Вид</th>
+          <th class="px-3 py-2 font-medium text-right">Сумма</th></tr></thead>
+        <tbody>${pays.map(p => `<tr class="border-t border-slate-100">
+          <td class="px-3 py-2 whitespace-nowrap">${fmtDate(p.date)}</td>
+          <td class="px-3 py-2">${esc(p.type || ({coupon:'купон', amortization:'амортизация', dividend:'дивиденд'}[p.kind] || p.kind))}</td>
+          <td class="px-3 py-2 text-right font-medium">${fmtRub(p.amount)}</td></tr>`).join('')}</tbody>
+      </table></div>` : `
+      <div class="rounded-xl border border-dashed border-slate-200 p-4 text-sm text-slate-500">
+        Пока не поступало выплат по этой бумаге${c && c.next ? ` — ближайшая ${fmtDate(c.next.date)}` : ''}.
+      </div>`}
+    </div>`;
+  }
+
+  if((d.positions || []).length > 1){
+    html += `<div class="mt-5">
+      <div class="mb-2 text-sm font-semibold text-slate-700">Позиции по счетам</div>
+      <div class="overflow-x-auto"><table class="min-w-full text-sm">
+        <thead><tr class="text-left text-slate-500">
+          <th class="px-3 py-2 font-medium">Счёт</th>
+          <th class="px-3 py-2 font-medium text-right">Кол-во</th>
+          <th class="px-3 py-2 font-medium text-right">Средняя цена</th>
+          <th class="px-3 py-2 font-medium text-right">Цена</th>
+          <th class="px-3 py-2 font-medium text-right">Стоимость</th></tr></thead>
+        <tbody>${d.positions.map(p => `<tr class="border-t border-slate-100">
+          <td class="px-3 py-2">${esc(p.account || '—')}</td>
+          <td class="px-3 py-2 text-right">${fmtNum(p.quantity)}</td>
+          <td class="px-3 py-2 text-right">${fmtRub(p.average_price)}</td>
+          <td class="px-3 py-2 text-right">${fmtRub(p.current_price)}</td>
+          <td class="px-3 py-2 text-right font-medium">${fmtRub(p.current_value)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>`;
+  }
+
+  if(d.updated_at){
+    html += `<div class="mt-4 text-[11px] text-slate-400">Остатки и цены: ${fmtStamp(d.updated_at)} · выплаты — по данным БКС и графику купонов MOEX.</div>`;
+  }
+  document.getElementById('modalBody').innerHTML = html;
 }
 
 /* ---- купонный календарь ---- */
