@@ -235,13 +235,16 @@ function applyStaticUI(){
 }
 
 async function detectMode(){
-  try{
-    const ctrl = new AbortController();
-    const t = setTimeout(()=>ctrl.abort(), 4000);
-    const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal});
-    clearTimeout(t);
-    if(r.ok) return;
-  }catch(e){ /* сервера нет */ }
+  // serverless-функция после простоя просыпается 5–15 секунд — даём два шанса
+  for(let attempt = 0; attempt < 2; attempt++){
+    try{
+      const ctrl = new AbortController();
+      const t = setTimeout(()=>ctrl.abort(), 20000);
+      const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal, cache: 'no-store'});
+      clearTimeout(t);
+      if(r.ok) return;
+    }catch(e){ /* сервера нет или он ещё просыпается */ }
+  }
   STATIC_MODE = true;
   applyStaticUI();
 }
@@ -691,10 +694,20 @@ document.getElementById('bksSyncBtn').onclick = async ()=>{
     if(r.positions!=null) parts.push(`позиций: ${r.positions}`);
     if(r.trades) parts.push(`сделок: +${r.trades.created}`);
     if(r.operations) parts.push(`операций: +${r.operations.created}`);
-    if(r.enrichment) parts.push(`MOEX: ${r.enrichment.enriched?.length ?? 0}`);
     if(r.errors && r.errors.length) parts.push(`ошибки: ${r.errors.join('; ')}`);
-    rep.textContent = 'Готово: ' + parts.join(' · ');
+    rep.textContent = 'Готово: ' + parts.join(' · ') + ' · обновляем MOEX…';
     await refreshBksStatus();
+    // названия эмитентов, котировки и график купонов берём из MOEX ISS
+    try{
+      const e = await enrichMoex(p => {
+        rep.textContent = 'Синк: ' + parts.join(' · ') + ` · MOEX: ${p.enriched}` +
+          (p.remaining ? `, осталось ${p.remaining}…` : '…');
+      });
+      parts.push(`MOEX: ${e.enriched}`);
+      rep.textContent = 'Готово: ' + parts.join(' · ');
+    }catch(err){
+      rep.textContent = 'Готово: ' + parts.join(' · ') + ` · MOEX: ${err.message}`;
+    }
     await load();
   }catch(e){ rep.textContent = 'Ошибка синхронизации: ' + e.message; }
 };
@@ -721,22 +734,46 @@ document.getElementById('bksCheckBtn').onclick = async ()=>{
   }catch(e){ rep.textContent = 'Проверка не прошла: ' + e.message; }
 };
 
+/* MOEX обогащает порциями: на serverless один запрос ограничен по времени,
+   поэтому идём в цикле, пока сервер не скажет remaining = 0. */
+async function enrichMoex(onProgress){
+  let enriched = 0, failed = 0, prices = 0;
+  for(let i = 0; i < 15; i++){
+    const r = await api('/api/portfolio/enrich?limit_isin=4', {method:'POST'});
+    enriched += (r.enriched||[]).length;
+    failed += (r.failed||[]).length;
+    prices += r.positions_price_updated || 0;
+    const remaining = r.remaining || 0;
+    if(onProgress) onProgress({enriched, failed, remaining});
+    if(!remaining) break;
+  }
+  return {enriched, failed, prices};
+}
+
 document.getElementById('bksEnrichBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
   rep.textContent = 'Обновляем котировки и купоны из MOEX ISS…';
   try{
-    const r = await api('/api/portfolio/enrich', {method:'POST'});
-    rep.textContent = `MOEX: обновлено ${r.enriched?.length ?? 0}, ошибок ${r.failed?.length ?? 0}` + (r.positions_price_updated!=null?`, цен обновлено: ${r.positions_price_updated}`:'');
+    const r = await enrichMoex(p => {
+      rep.textContent = `MOEX: обновлено ${p.enriched}` + (p.remaining ? `, осталось ${p.remaining}…` : '…');
+    });
+    rep.textContent = `MOEX: обновлено ${r.enriched}, ошибок ${r.failed}` + (r.prices ? `, цен обновлено: ${r.prices}` : '');
     await load();
   }catch(e){ rep.textContent = 'Ошибка MOEX: ' + e.message; }
 };
 
 (async function boot(){
   await detectMode();
-  if(STATIC_MODE){
+  if(STATIC_MODE && !DEFAULT_API_BASE){
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('bksPanel').classList.add('hidden');
     await load();
+    return;
+  }
+  if(STATIC_MODE){
+    // сервер прописан, но не ответил (например, serverless «просыпается»):
+    // оставляем экран входа, чтобы можно было повторить попытку
+    showAuth('Нет связи с сервером. Подождите пару секунд и нажмите «Войти» ещё раз.');
     return;
   }
   const ok = await checkAuth();
