@@ -97,20 +97,43 @@ async def list_transactions(
 @router.post("/enrich")
 async def enrich_portfolio(
     with_schedule: bool = Query(True, description="Тянуть график купонов (MOEX bondization)"),
-    limit_isin: int = Query(50, ge=1, le=200),
+    limit_isin: int = Query(6, ge=1, le=200),
+    only_missing: bool = Query(
+        True, description="Только бумаги без данных MOEX (пошаговое обогащение с клиента)"
+    ),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Обогащение MOEX ISS по ISIN/тикерам из портфеля: котировки/НКД/YTM/ликвидность + график купонов."""
+    """Обогащение MOEX ISS по ISIN/тикерам из портфеля: котировки/НКД/YTM/ликвидность + график купонов.
+
+    Обрабатывает не больше `limit_isin` бумаг за вызов: на serverless-хостинге
+    запрос ограничен по времени, поэтому клиент вызывает эндпоинт несколько раз,
+    пока `remaining` не станет 0.
+    """
     from app.services.moex_service import MoexService, position_refs
 
     refs = await position_refs(db, user.id)
     if not refs:
-        return {"enriched": [], "failed": [], "not_found": [], "message": "В портфеле нет бумаг для обогащения"}
+        return {
+            "enriched": [],
+            "failed": [],
+            "not_found": [],
+            "remaining": 0,
+            "message": "В портфеле нет бумаг для обогащения",
+        }
+
+    if only_missing:
+        known = set((await db.execute(select(BondMeta.isin))).scalars().all())
+        refs = [r for r in refs if r["ref"] not in known]
+
+    total_missing = len(refs)
     refs = refs[:limit_isin]
 
     svc = MoexService(db)
     result = await svc.enrich_many(refs, with_schedule=with_schedule)
+    # remaining считаем по факту: сколько бумаг из порции не получило данных MOEX
+    # (не найдено / ошибка сети). Так клиент видит реальный остаток и не крутится в цикле.
+    result["remaining"] = max(0, total_missing - len(result["enriched"]))
 
     # обновить цены позиций из MOEX-данных
     if result["enriched"]:

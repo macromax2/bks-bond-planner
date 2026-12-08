@@ -36,11 +36,18 @@ async def bks_status(user: User = Depends(get_current_user)):
 @router.post("/sync")
 async def sync_bks(
     days: int = Query(365, ge=1, le=1825),
-    enrich: bool = Query(True, description="Обогатить новые ISIN через MOEX ISS"),
+    enrich: bool = Query(
+        False, description="Сразу обогатить новые ISIN через MOEX ISS (может занять до минуты)"
+    ),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Полный синк: portfolio+limits -> positions, trades+operations -> transactions, затем MOEX-обогащение."""
+    """Полный синк: portfolio+limits -> positions, trades+operations -> transactions, затем MOEX-обогащение.
+
+    По умолчанию без MOEX: на serverless-хостинге синк + обогащение не укладываются
+    в лимит времени функции. Обогащение выполняется отдельным /api/portfolio/enrich
+    (порциями, с прогрессом) из интерфейса.
+    """
     service = BksService(db)
     try:
         result = await service.sync_all(user, days=days)
@@ -56,7 +63,7 @@ async def sync_bks(
         if refs:
             moex = MoexService(db)
             try:
-                result["enrichment"] = await moex.enrich_many(refs[:50], with_schedule=True)
+                result["enrichment"] = await moex.enrich_many(refs[:8], with_schedule=True)
             except Exception as e:  # noqa: BLE001
                 result["errors"].append(f"enrichment: {e}")
 

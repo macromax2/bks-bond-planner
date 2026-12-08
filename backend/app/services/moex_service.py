@@ -127,13 +127,9 @@ class MoexService:
         offers: list[str] = []
         if with_schedule:
             try:
-                coupons = await self.client.get_bondization(secid, limit=500)
+                coupons, offers = await self.client.get_schedule(secid)
             except Exception as e:  # noqa: BLE001
                 logger.warning("bondization failed for %s: %s", secid, e)
-            try:
-                offers = await self.client.get_offer_dates(secid)
-            except Exception:
-                offers = []
 
         return {
             "ref": ref,
@@ -165,7 +161,7 @@ class MoexService:
             seen.add(ref)
             items.append((ref, alt))
 
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(8)
 
         async def safe_fetch(ref: str, alt: str | None):
             async with sem:
@@ -175,7 +171,10 @@ class MoexService:
                     logger.warning("moex fetch failed for %s: %s", ref, e)
                     return ref, None, str(e)
 
-        fetched = await asyncio.gather(*(safe_fetch(r, a) for r, a in items))
+        try:
+            fetched = await asyncio.gather(*(safe_fetch(r, a) for r, a in items))
+        finally:
+            await self.client.aclose()
 
         done: list[str] = []
         failed: list[dict[str, str]] = []
@@ -200,7 +199,10 @@ class MoexService:
         return {"enriched": done, "failed": failed, "not_found": not_found}
 
     async def enrich_bond(self, isin_or_secid: str, *, with_schedule: bool = True) -> Optional[BondMeta]:
-        data = await self._fetch(isin_or_secid, None, with_schedule=with_schedule)
+        try:
+            data = await self._fetch(isin_or_secid, None, with_schedule=with_schedule)
+        finally:
+            await self.client.aclose()
         if not data.get("found"):
             return None
         return await self._apply(data, with_schedule=with_schedule)

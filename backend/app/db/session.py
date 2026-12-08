@@ -15,7 +15,9 @@ if settings.database_url.startswith("postgresql"):
     # Инстанс может быть убит по таймауту: не даём «мёртвой» транзакции
     # держать блокировки таблиц дольше 15 секунд.
     _engine_kwargs["connect_args"] = {
-        "server_settings": {"idle_in_transaction_session_timeout": "15000"}
+        # ждём «спящий» Neon не дольше 20 с, дальше — честная ошибка
+        "timeout": 20,
+        "server_settings": {"idle_in_transaction_session_timeout": "15000"},
     }
 
 engine = create_async_engine(settings.database_url, **_engine_kwargs)

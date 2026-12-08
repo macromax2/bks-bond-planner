@@ -66,6 +66,9 @@ class FakeClient:
     def __init__(self, found: bool = True):
         self.found = found
 
+    async def aclose(self) -> None:
+        return None
+
     async def resolve(self, ref, alt=None):  # noqa: ARG002
         if not self.found:
             return None
@@ -115,6 +118,9 @@ class FakeClient:
             {"COUPONDATE": "2030-01-01", "RECORDDATE": "2029-12-30", "STARTDATE": "2029-10-02",
              "VALUE": 30.0, "VALUEPRC": 3.0, "VALUE_RUB": 30.0},
         ]
+
+    async def get_schedule(self, secid, limit=500):  # noqa: ARG002
+        return await self.get_bondization(secid, limit), []
 
     async def get_offer_dates(self, secid):  # noqa: ARG002
         return []

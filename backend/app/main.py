@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -28,11 +29,14 @@ async def _schema_exists() -> bool:
         return await conn.run_sync(lambda sync_conn: inspect(sync_conn).has_table("users"))
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
+async def _init_schema() -> None:
+    """Создать/обновить схему. Все ошибки подавляются вызывающим кодом.
+
+    Neon может «просыпаться» несколько секунд после простоя, а холодный старт
+    серверless-функции обязан отвечать. Поэтому попытки повторяются, а исключение
+    наружу уходит только после всех неудач.
+    """
     is_postgres = settings.database_url.startswith("postgresql")
-    if settings.database_url.startswith("sqlite"):
-        settings.data_dir  # noqa: B018 — ensure data dir exists (только для SQLite)
 
     from app.db.migrations import (
         applied_revision,
@@ -46,41 +50,71 @@ async def lifespan(_: FastAPI):
     needs_init = fresh_db or current_revision is None
     needs_upgrade = not needs_init and current_revision != head_revision()
 
-    if needs_init or needs_upgrade:
-        lock_conn = None
-        if is_postgres:
-            lock_conn = await engine.connect()
-            await lock_conn.execute(
-                text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": SCHEMA_LOCK_ID}
-            )
-            await lock_conn.commit()
+    if not (needs_init or needs_upgrade):
+        return
+
+    lock_conn = None
+    if is_postgres:
+        lock_conn = await engine.connect()
+        await lock_conn.execute(
+            text("SELECT pg_advisory_lock(:lock_id)"), {"lock_id": SCHEMA_LOCK_ID}
+        )
+        await lock_conn.commit()
+    try:
+        if needs_init:
+            # create_all(checkfirst) досоздаёт недостающие таблицы,
+            # затем фиксируем версию схемы, чтобы дальше работали миграции.
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            await stamp_if_unversioned(engine)
+        else:
+            await upgrade_head(engine)
+    except Exception:  # noqa: BLE001
+        logger.exception("schema init failed (tables may still be created via create_all)")
+    finally:
+        if lock_conn is not None:
+            try:
+                await lock_conn.execute(
+                    text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": SCHEMA_LOCK_ID}
+                )
+                await lock_conn.commit()
+            finally:
+                await lock_conn.close()
+
+
+async def _init_schema_with_retries() -> None:
+    """Несколько попыток: первое подключение к «спящей» базе может не пройти."""
+    for attempt in range(3):
         try:
-            if needs_init:
-                # create_all(checkfirst) досоздаёт недостающие таблицы,
-                # затем фиксируем версию схемы, чтобы дальше работали миграции.
-                async with engine.begin() as conn:
-                    await conn.run_sync(Base.metadata.create_all)
-                await stamp_if_unversioned(engine)
-            else:
-                await upgrade_head(engine)
-        except Exception:  # noqa: BLE001
-            logger.exception("schema init failed (tables may still be created via create_all)")
-        finally:
-            if lock_conn is not None:
-                try:
-                    await lock_conn.execute(
-                        text("SELECT pg_advisory_unlock(:lock_id)"), {"lock_id": SCHEMA_LOCK_ID}
-                    )
-                    await lock_conn.commit()
-                finally:
-                    await lock_conn.close()
+            await _init_schema()
+            return
+        except Exception as e:  # noqa: BLE001
+            logger.warning("schema init attempt %d failed: %s", attempt + 1, e)
+            if attempt == 2:
+                logger.exception("schema init failed — приложение стартует без готовой схемы")
+                return
+            await asyncio.sleep(1.5 * (attempt + 1))
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if settings.database_url.startswith("sqlite"):
+        settings.data_dir  # noqa: B018 — ensure data dir exists (только для SQLite)
+
+    # Ни одна ошибка на старте не должна ронять функцию: иначе /api/health
+    # отдаёт 500 и страница показывает «Нет связи с сервером».
+    await _init_schema_with_retries()
 
     if settings.app_env == "testing":
         # тестовый портфель: только для pytest, в рабочем приложении не используется
         from app.services.sample_data import seed_sample_data
 
-        async with SessionLocal() as session:
-            await seed_sample_data(session)
+        try:
+            async with SessionLocal() as session:
+                await seed_sample_data(session)
+        except Exception:  # noqa: BLE001
+            logger.exception("sample data seeding failed")
+            raise
 
     from app.workers.scheduler import setup_scheduler
 

@@ -184,7 +184,9 @@ if(qsParams.has('api')) localStorage.setItem('api_base', (qsParams.get('api')||'
 // На GitHub Pages адрес сервера вшивается на этапе сборки (scripts/build-pages.sh),
 // поэтому пользователю не нужно ничего вводить.
 const DEFAULT_API_BASE = (window.__BKS_API_BASE__ || '').replace(/\/+$/, '');
-const API_BASE = (localStorage.getItem('api_base') || DEFAULT_API_BASE || '').replace(/\/+$/, '');
+// адрес, вшитый в страницу, главнее: локально сохранённый (возможно, устаревший)
+// не должен уводить пользователя на мёртвый сервер
+const API_BASE = (DEFAULT_API_BASE || localStorage.getItem('api_base') || '').replace(/\/+$/, '');
 let STATIC_MODE = false;
 const _snapCache = {};
 
@@ -214,35 +216,67 @@ async function staticApi(path){
 function applyStaticUI(){
   if(!STATIC_MODE) return;
   const banner = document.getElementById('staticBanner');
+  const input = document.getElementById('apiInput');
   if(DEFAULT_API_BASE){
-    document.getElementById('staticText').innerHTML =
-      'Нет связи с сервером. Проверьте интернет и нажмите «Обновить».';
-    document.getElementById('apiInput').classList.add('hidden');
+    // адрес сервера вшит в страницу — вводить нечего, можно только повторить
+    document.getElementById('staticText').textContent =
+      'Нет связи с сервером. Проверьте интернет и нажмите «Повторить».';
+    input.classList.add('hidden');
     document.getElementById('apiConnectBtn').textContent = 'Повторить';
+  }else if(API_BASE){
+    // адрес задан вручную (?api=... или ранее сохранён) — его можно исправить
+    document.getElementById('staticText').textContent =
+      `Нет связи с сервером с адресом ${API_BASE}. Проверьте интернет или впишите другой адрес.`;
+    input.classList.remove('hidden');
+    if(!input.value) input.value = API_BASE;
+    document.getElementById('apiConnectBtn').textContent = 'Подключить сервер';
   }else{
-    document.getElementById('staticText').innerHTML =
+    document.getElementById('staticText').textContent =
       'Статическая страница (GitHub Pages) без данных. Чтобы увидеть свой портфель, укажите адрес сервера — ' +
       'после входа по email и паролю подтянется ваш портфель БКС.';
-    document.getElementById('apiInput').classList.remove('hidden');
+    input.classList.remove('hidden');
     document.getElementById('apiConnectBtn').textContent = 'Подключить сервер';
     const saved = localStorage.getItem('api_base') || '';
-    const input = document.getElementById('apiInput');
-    if(input && !input.value) input.value = saved;
+    if(!input.value) input.value = saved;
   }
   banner.classList.remove('hidden');
   document.getElementById('bksPanel').classList.add('hidden');
 }
 
-async function detectMode(){
+async function pingServer(timeoutMs = 15000){
+  // API_BASE может быть пустым — тогда страница отдаётся самим сервером
+  // и пинг идёт на текущий origin (localhost или bks-bond-planner.vercel.app)
   try{
     const ctrl = new AbortController();
-    const t = setTimeout(()=>ctrl.abort(), 4000);
-    const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal});
+    const t = setTimeout(()=>ctrl.abort(), timeoutMs);
+    const r = await fetch(API_BASE + '/api/health', {signal: ctrl.signal, cache: 'no-store'});
     clearTimeout(t);
-    if(r.ok) return;
-  }catch(e){ /* сервера нет */ }
+    return !!r.ok;
+  }catch(e){ return false; }
+}
+
+async function detectMode(){
+  // Без вшитого адреса сервера проверяем один раз (GitHub Pages отдаст 404),
+  // с адресом — до трёх раз: serverless-функция может просыпаться до 15 секунд.
+  const attempts = API_BASE ? 3 : 1;
+  for(let attempt = 0; attempt < attempts; attempt++){
+    if(await pingServer(API_BASE && attempt > 0 ? 25000 : (API_BASE ? 20000 : 8000))) return;
+    if(attempt + 1 < attempts) await new Promise(r => setTimeout(r, 1000));
+  }
   STATIC_MODE = true;
   applyStaticUI();
+}
+
+/* Адрес сервера вшит в страницу, но он не ответил — пробуем переподключиться
+   (например, функция ещё просыпается после простоя). */
+async function tryReconnect(){
+  if(!STATIC_MODE) return true;
+  if(!API_BASE) return false;
+  if(!(await pingServer(25000))) return false;
+  STATIC_MODE = false;
+  document.getElementById('staticBanner').classList.add('hidden');
+  document.getElementById('bksPanel').classList.remove('hidden');
+  return true;
 }
 
 /* ---- вход по email + паролю ---- */
@@ -298,28 +332,40 @@ async function checkAuth(){
   if(STATIC_MODE) return false;
   const t = token();
   if(!t) return false;
-  try{
-    const r = await fetch(API_BASE + '/api/auth/me', {headers:{Authorization:`Bearer ${t}`}});
-    if(!r.ok){ localStorage.removeItem('token'); return false; }
-    const me = await r.json();
-    showApp(me.email);
-    return true;
-  }catch(e){ return false; }
+  for(let attempt = 0; attempt < 2; attempt++){
+    try{
+      const r = await fetch(API_BASE + '/api/auth/me', {headers:{Authorization:`Bearer ${t}`}});
+      if(!r.ok){ localStorage.removeItem('token'); return false; }
+      const me = await r.json();
+      showApp(me.email);
+      return true;
+    }catch(e){
+      if(attempt === 0){ await new Promise(r => setTimeout(r, 1500)); continue; }
+      throw e; // сеть молчит — пусть вызывающий покажет понятное сообщение
+    }
+  }
+  return false;
 }
 
 async function submitAuth(email, password){
   const base = API_BASE + '/api/auth';
+  // таймаут: если сервер молчит, пользователь не будет ждать минутами
+  const post = async (path, body) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(()=>ctrl.abort(), 30000);
+    try{
+      return await fetch(base + path, {
+        method:'POST', signal: ctrl.signal,
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(body),
+      });
+    }finally{ clearTimeout(t); }
+  };
   if(authMode === 'register'){
-    const r = await fetch(base + '/register', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({email, password}),
-    });
+    const r = await post('/register', {email, password});
     if(!r.ok) throw new Error(await errText(r));
   }
-  const r = await fetch(base + '/login', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({email, password}),
-  });
+  const r = await post('/login', {email, password});
   if(!r.ok) throw new Error(await errText(r));
   const j = await r.json();
   localStorage.setItem('token', j.access_token);
@@ -355,21 +401,34 @@ function closeAccount(){
 }
 
 async function errText(resp){
-  const txt = await resp.text();
+  let txt = '';
+  try{ txt = await resp.text(); }catch(e){ /* пустое тело */ }
   try{
     const j = JSON.parse(txt);
     if(j && j.detail) return typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
   }catch(e){ /* не JSON */ }
+  txt = (txt || '').trim().slice(0, 200);
   return txt || ('HTTP ' + resp.status);
 }
 
 async function api(path, init={}){
   if(STATIC_MODE) return staticApi(path);
   const url = API_BASE + path;
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token() ? {Authorization: `Bearer ${token()}`} : {}),
+    ...(init.headers || {}),
+  };
   let resp = null, netErr = null;
-  try{
-    resp = await fetch(url, { ...init, headers: { 'Content-Type':'application/json', ...(token()?{Authorization:`Bearer ${token()}`}:{}), ...(init.headers||{}) } });
-  }catch(e){ netErr = e; }
+  for(let attempt = 0; attempt < 2 && !resp; attempt++){
+    netErr = null;
+    try{
+      resp = await fetch(url, { ...init, headers });
+    }catch(e){
+      netErr = e;
+      if(attempt === 0) await new Promise(r => setTimeout(r, 1500)); // короткий повтор при обрыве
+    }
+  }
 
   if(resp && resp.ok) return resp.json();
   if(resp && resp.status === 401){
@@ -377,14 +436,12 @@ async function api(path, init={}){
     showAuth('Сессия истекла — войдите снова.');
     throw new Error('Требуется вход');
   }
-  const canFallback = netErr || !resp || [404,405,501].includes(resp.status);
-  if(!canFallback) throw new Error(await errText(resp));
-  try{
-    return await staticApi(path);
-  }catch(e){
-    if(netErr) throw new Error('Сервер недоступен: ' + (netErr.message || netErr));
-    throw e;
+  if(!resp){
+    // раньше сюда подставлялся нулевой статический снимок: пользователь видел
+    // пустой портфель вместо ошибки. Говорим правду и предлагаем обновить.
+    throw new Error('Сервер недоступен: ' + ((netErr && netErr.message) || 'нет ответа') + '. Нажмите «Обновить».');
   }
+  throw new Error(await errText(resp));
 }
 
 function card(title, value, hint, help){
@@ -414,7 +471,7 @@ async function load(){
     const c = await api('/api/dashboard/calendar?months=12');
     calendarMonths = c.months || [];
     if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
-    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : (STATIC_MODE ? (DEFAULT_API_BASE ? 'Нет связи с сервером.' : 'Нет данных — укажите адрес сервера.') : 'Портфель пуст — подключите БКС.'));
+    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : (STATIC_MODE ? (API_BASE ? 'Нет связи с сервером.' : 'Нет данных — укажите адрес сервера.') : 'Портфель пуст — подключите БКС.'));
   }catch(e){ setStatus(e.message, true); }
 }
 
@@ -592,7 +649,15 @@ document.getElementById('calMonthsBtn').onclick = ()=> setCalendarView('months')
 document.getElementById('calWeeksBtn').onclick = ()=> setCalendarView('weeks');
 document.getElementById('modalClose').onclick = ()=>{ const m=document.getElementById('modal'); m.classList.add('hidden'); m.classList.remove('flex'); };
 document.getElementById('modal').addEventListener('click', (e)=>{ if(e.target.id==='modal'){ e.currentTarget.classList.add('hidden'); e.currentTarget.classList.remove('flex'); } });
-document.getElementById('refreshBtn').onclick = load;
+document.getElementById('refreshBtn').onclick = async ()=>{
+  if(STATIC_MODE && API_BASE){
+    setStatus('Проверяем связь с сервером…');
+    if(await tryReconnect()){ location.reload(); return; }
+    setStatus('Сервер всё ещё недоступен. Проверьте интернет и нажмите «Обновить» ещё раз.', true);
+    return;
+  }
+  await load();
+};
 document.getElementById('logoutBtn').onclick = logout;
 document.getElementById('accountBtn').onclick = openAccount;
 document.getElementById('accountClose').onclick = closeAccount;
@@ -646,6 +711,10 @@ document.getElementById('authForm').onsubmit = async (e)=>{
     if(authMode === 'register' && password.length < 8){
       throw new Error('Пароль должен быть не короче 8 символов.');
     }
+    // сервер мог не ответить при загрузке страницы — пробуем ещё раз перед входом
+    if(STATIC_MODE && API_BASE && !(await tryReconnect())){
+      throw new Error('Сервер пока не отвечает. Подождите пару секунд и повторите вход.');
+    }
     await submitAuth(email, password);
     document.getElementById('authPassword').value = '';
     showApp(email);
@@ -690,10 +759,20 @@ document.getElementById('bksSyncBtn').onclick = async ()=>{
     if(r.positions!=null) parts.push(`позиций: ${r.positions}`);
     if(r.trades) parts.push(`сделок: +${r.trades.created}`);
     if(r.operations) parts.push(`операций: +${r.operations.created}`);
-    if(r.enrichment) parts.push(`MOEX: ${r.enrichment.enriched?.length ?? 0}`);
     if(r.errors && r.errors.length) parts.push(`ошибки: ${r.errors.join('; ')}`);
-    rep.textContent = 'Готово: ' + parts.join(' · ');
+    rep.textContent = 'Готово: ' + parts.join(' · ') + ' · обновляем MOEX…';
     await refreshBksStatus();
+    // названия эмитентов, котировки и график купонов берём из MOEX ISS
+    try{
+      const e = await enrichMoex(p => {
+        rep.textContent = 'Синк: ' + parts.join(' · ') + ` · MOEX: ${p.enriched}` +
+          (p.remaining ? `, осталось ${p.remaining}…` : '…');
+      });
+      parts.push(moexReport(e));
+      rep.textContent = 'Готово: ' + parts.join(' · ');
+    }catch(err){
+      rep.textContent = 'Готово: ' + parts.join(' · ') + ` · MOEX: ${err.message}`;
+    }
     await load();
   }catch(e){ rep.textContent = 'Ошибка синхронизации: ' + e.message; }
 };
@@ -720,26 +799,86 @@ document.getElementById('bksCheckBtn').onclick = async ()=>{
   }catch(e){ rep.textContent = 'Проверка не прошла: ' + e.message; }
 };
 
+/* MOEX обогащает порциями: на serverless один запрос ограничен по времени,
+   поэтому идём в цикле, пока сервер не скажет remaining = 0. Если прогресса нет
+   (бумага не найдена на MOEX или сеть молчит) — выходим, чтобы не крутиться. */
+async function enrichMoex(onProgress){
+  let enriched = 0, failed = 0, prices = 0;
+  const errors = [];
+  for(let i = 0; i < 15; i++){
+    const r = await api('/api/portfolio/enrich?limit_isin=4', {method:'POST'});
+    const got = (r.enriched || []).length;
+    enriched += got;
+    failed += (r.failed || []).length;
+    for(const f of (r.failed || [])){
+      if(errors.length < 3 && f.error) errors.push(`${f.ref}: ${f.error}`);
+    }
+    prices += r.positions_price_updated || 0;
+    const remaining = r.remaining || 0;
+    if(onProgress) onProgress({enriched, failed, remaining});
+    if(!remaining || !got) break;
+  }
+  return {enriched, failed, prices, errors};
+}
+
+function moexReport(r){
+  const bits = [`MOEX: обновлено ${r.enriched}`];
+  if(r.failed) bits.push(`ошибок: ${r.failed}`);
+  if(r.prices) bits.push(`цен обновлено: ${r.prices}`);
+  if(r.errors && r.errors.length) bits.push(r.errors.join(' · '));
+  return bits.join(', ');
+}
+
 document.getElementById('bksEnrichBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
   rep.textContent = 'Обновляем котировки и купоны из MOEX ISS…';
   try{
-    const r = await api('/api/portfolio/enrich', {method:'POST'});
-    rep.textContent = `MOEX: обновлено ${r.enriched?.length ?? 0}, ошибок ${r.failed?.length ?? 0}` + (r.positions_price_updated!=null?`, цен обновлено: ${r.positions_price_updated}`:'');
+    const r = await enrichMoex(p => {
+      rep.textContent = `MOEX: обновлено ${p.enriched}` + (p.remaining ? `, осталось ${p.remaining}…` : '…');
+    });
+    rep.textContent = moexReport(r);
     await load();
   }catch(e){ rep.textContent = 'Ошибка MOEX: ' + e.message; }
 };
 
 (async function boot(){
+  // сразу показываем форму входа: не оставляем пустой экран, пока serverless просыпается
+  showAuth('Проверяем связь с сервером…');
   await detectMode();
-  if(STATIC_MODE){
+  if(STATIC_MODE && !API_BASE){
+    // страница-снимок без адреса сервера: сразу показываем данные
+    const scr = document.getElementById('authScreen');
+    scr.classList.add('hidden');
+    scr.classList.remove('flex');
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('bksPanel').classList.add('hidden');
     await load();
     return;
   }
-  const ok = await checkAuth();
-  if(!ok){ showAuth(); return; }
+  if(STATIC_MODE){
+    if(token()){
+      // авторизованы, но сервер молчит: оставляем экран с баннером и кнопкой
+      // «Повторить» и сами переподключаемся через 8 секунд
+      showApp(localStorage.getItem('last_email') || '');
+      setStatus('Сервер недоступен. Проверьте интернет и повторите попытку через пару секунд.', true);
+      setTimeout(async ()=>{
+        if(await tryReconnect()) location.reload();
+      }, 8000);
+    }else{
+      showAuth('Сервер просыпается — подождите пару секунд и нажмите «Войти» ещё раз.');
+    }
+    return;
+  }
+  try{
+    const ok = await checkAuth();
+    if(!ok){
+      showAuth(token() ? 'Сервер недоступен. Нажмите «Обновить» через пару секунд или войдите снова.' : undefined);
+      return;
+    }
+  }catch(e){
+    showAuth('Сервер недоступен: ' + (e.message || e) + '. Нажмите «Обновить» через пару секунд.');
+    return;
+  }
   await load();
   await refreshBksStatus();
 })();
