@@ -169,10 +169,10 @@ class BksService:
         try:
             token_data = await self.client.exchange_refresh_token(token)
         except Exception as e:  # noqa: BLE001
-            raise ValueError(f"{e}. {token_hint(token)}") from e
+            raise ValueError(f"БКС не принял токен: {e}. {token_hint(token)}") from e
         access = token_data.get("access_token")
         if not access:
-            raise ValueError("BKS did not return access_token")
+            raise ValueError("БКС не вернул access_token — попробуйте позже")
         user.bks_refresh_token_encrypted = encrypt_secret(token)
         user.bks_access_token_encrypted = encrypt_secret(access)
         user.bks_access_token_expires_at = self.client.access_expiry(token_data.get("expires_in"))
@@ -181,7 +181,7 @@ class BksService:
 
     async def _get_access_token(self, user: User) -> str:
         if not user.bks_refresh_token_encrypted:
-            raise ValueError("BKS token not connected")
+            raise ValueError("Токен БКС не подключён: вставьте refresh token и нажмите «Подключить»")
         now = datetime.now(timezone.utc)
         if user.bks_access_token_encrypted and user.bks_access_token_expires_at:
             exp = user.bks_access_token_expires_at
@@ -196,7 +196,7 @@ class BksService:
             raise ValueError(f"Не удалось обновить токен БКС: {e}. {token_hint(refresh)}") from e
         access = token_data.get("access_token")
         if not access:
-            raise ValueError("BKS did not return access_token")
+            raise ValueError("БКС не вернул access_token — попробуйте позже")
         user.bks_access_token_encrypted = encrypt_secret(access)
         user.bks_access_token_expires_at = self.client.access_expiry(token_data.get("expires_in"))
         if token_data.get("refresh_token"):

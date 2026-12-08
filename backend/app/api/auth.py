@@ -20,7 +20,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
     existing = await db.execute(select(User).where(User.email == payload.email.lower()))
     if existing.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail="Эта почта уже зарегистрирована")
     user = User(email=payload.email.lower(), password_hash=hash_password(payload.password))
     db.add(user)
     await db.commit()
@@ -33,7 +33,7 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     res = await db.execute(select(User).where(User.email == payload.email.lower()))
     user = res.scalar_one_or_none()
     if not user or not verify_password(payload.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверная почта или пароль")
     return TokenResponse(access_token=create_access_token(user.id))
 
 

@@ -19,7 +19,7 @@ async def get_current_user(
 ) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
+        detail="Не удалось проверить вход — войдите заново",
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:

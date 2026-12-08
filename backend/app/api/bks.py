@@ -18,7 +18,7 @@ async def connect_bks(payload: BksTokenRequest, db: AsyncSession = Depends(get_d
     try:
         await service.connect(user, payload.refresh_token.strip())
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"BKS connection failed: {e}") from e
+        raise HTTPException(status_code=400, detail=f"Не удалось подключить токен БКС: {e}") from e
     return BksTokenStatus(
         connected=True,
         access_token_expires_at=user.bks_access_token_expires_at.isoformat() if user.bks_access_token_expires_at else None,
@@ -54,7 +54,7 @@ async def sync_bks(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"BKS sync failed: {e}") from e
+        raise HTTPException(status_code=400, detail=f"Ошибка синхронизации БКС: {e}") from e
 
     if enrich:
         from app.services.moex_service import MoexService, position_refs
@@ -78,4 +78,4 @@ async def bks_limits(db: AsyncSession = Depends(get_db), user: User = Depends(ge
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Limits failed: {e}") from e
+        raise HTTPException(status_code=400, detail=f"Не удалось получить лимиты БКС: {e}") from e
