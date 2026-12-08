@@ -166,6 +166,9 @@ const fmtRub0 = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{style:'cur
 const fmtNum = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(v);
 const fmtPct = v => v==null ? '—' : `${Number(v).toFixed(2)}%`;
 const fmtDate = iso => { if(!iso) return '—'; const [y,m,d] = String(iso).slice(0,10).split('-'); return `${d}.${m}.${y}`; };
+// имена бумаг и эмитентов приходят из внешних источников (MOEX/БКС) — экранируем,
+// чтобы кавычки и спецсимволы не ломали разметку
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const token = () => localStorage.getItem('token');
 
 let summaryData = null;
@@ -360,6 +363,10 @@ async function submitAuth(email, password){
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(body),
       });
+    }catch(e){
+      // браузер отдаёт технический текст на английском — говорим по-человечески
+      const reason = (e && e.name === 'AbortError') ? 'сервер не отвечает' : (e.message || e);
+      throw new Error('Нет связи с сервером: ' + reason + '. Проверьте интернет и повторите.');
     }finally{ clearTimeout(t); }
   };
   if(authMode === 'register'){
@@ -486,7 +493,7 @@ function renderSummary(s){
   document.getElementById('cards').innerHTML = [
     card('Стоимость облигаций', fmtRub0(bonds), `${s.bonds_count ?? '—'} бумаг · цена + НКД`),
     card('Купон в месяц', fmtRub0(s.monthly_coupon_avg), 'Оценка по графику купонов'),
-    card('Ближайшая выплата', n ? fmtRub0(n.amount) : '—', n ? `${fmtDate(n.date)} · ${n.name || n.ticker}` : 'Нет данных'),
+    card('Ближайшая выплата', n ? fmtRub0(n.amount) : '—', n ? `${fmtDate(n.date)} · ${esc(n.name || n.ticker)}` : 'Нет данных'),
     card('Денежные средства', cash==null ? '—' : fmtRub(cash), 'Расчёт T+1 · минус = маржинальный долг', 'Деньги на счёте с учётом расчётов T+1. Отрицательное значение означает, что бумаги куплены с плечом (маржинальный долг).'),
     card('Итого по счёту', fmtRub(total), 'Облигации + фонды + деньги'),
   ].join('');
@@ -515,13 +522,13 @@ function renderPositions(list, s){
     const isCash = p.kind === 'cash';
     const value = p.current_value != null ? p.current_value : ((p.current_price || 0) + (p.accrued_income || 0)) * (p.quantity || 0);
     const share = total ? Math.max(0, Math.min(100, value / total * 100)) : 0;
-    const sub = [p.issuer, p.ticker, p.isin && p.isin !== p.ticker ? p.isin : null].filter(Boolean).join(' · ');
+    const sub = [p.issuer, p.ticker, p.isin && p.isin !== p.ticker ? p.isin : null].filter(Boolean).map(esc).join(' · ');
     return `<tr class="border-t border-slate-100 align-top">
       <td class="px-3 py-3">
-        <div class="font-medium text-slate-900">${p.name || p.ticker}</div>
+        <div class="font-medium text-slate-900">${esc(p.name || p.ticker)}</div>
         <div class="text-xs text-slate-500">${sub}</div>
       </td>
-      <td class="px-3 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${kindCls[p.kind]||kindCls.other}">${kindLabel[p.kind]||kindLabel.other}</span></td>
+      <td class="px-3 py-3"><span class="rounded-full px-2 py-0.5 text-[11px] ${kindCls[p.kind]||kindCls.other}">${esc(kindLabel[p.kind]||kindLabel.other)}</span></td>
       <td class="px-3 py-3 text-right whitespace-nowrap">${isCash ? '—' : fmtNum(p.quantity)}</td>
       <td class="px-3 py-3 text-right whitespace-nowrap">${isCash ? '—' : fmtRub(p.current_price)}</td>
       <td class="px-3 py-3 text-right whitespace-nowrap">${p.kind==='bond' ? fmtRub(p.accrued_income) : '—'}</td>
@@ -559,13 +566,13 @@ function renderCalendar(months){
     const open = m.key === curKey;
     const items=(m.items||[]).map(i=>{
       const day = (i.date||'').slice(8,10).replace(/^0/,'');
-      return `<div class="flex justify-between gap-2 py-1.5 border-t border-slate-200/60 first:border-0"><span class="text-slate-600"><span class="inline-block w-6 font-medium text-slate-800">${day}</span> ${i.name||i.ticker}</span><span class="font-medium whitespace-nowrap">${fmtRub0(i.amount)}</span></div>`;
+      return `<div class="flex justify-between gap-2 py-1.5 border-t border-slate-200/60 first:border-0"><span class="text-slate-600"><span class="inline-block w-6 font-medium text-slate-800">${day}</span> ${esc(i.name||i.ticker)}</span><span class="font-medium whitespace-nowrap">${fmtRub0(i.amount)}</span></div>`;
     }).join('');
     const body = items || '<div class="text-slate-400 py-1">Нет выплат</div>';
     return `<div class="rounded-xl border ${cls}">
       <button onclick="toggleMonth(${idx})" class="flex w-full items-center justify-between gap-3 p-4 text-left">
         <div>
-          <div class="font-medium">${m.label}</div>
+          <div class="font-medium">${esc(m.label)}</div>
           <div class="mt-0.5 text-xs text-slate-500">${m.has_payment ? (m.items.length + ' выплат(ы)') : 'нет выплат'}</div>
         </div>
         <div class="flex items-center gap-3">
@@ -621,7 +628,7 @@ function renderWeeks(data){
     const has = w.has_payment;
     const cls = has ? 'border-emerald-200 bg-emerald-50 hover:border-emerald-400 cursor-pointer' : 'border-slate-200 bg-white';
     return `<button ${has?`onclick="openWeek(${idx})"`:''} class="rounded-xl border ${cls} p-2 text-left">
-      <div class="text-[11px] text-slate-500">${w.label}</div>
+      <div class="text-[11px] text-slate-500">${esc(w.label)}</div>
       <div class="text-sm font-semibold ${has?'text-emerald-700':'text-slate-300'}">${has?fmtRub0(w.amount):'—'}</div>
       ${has?`<div class="text-[10px] text-slate-500">${w.items.length} выпл.</div>`:''}
     </button>`;
@@ -636,7 +643,7 @@ function openWeek(idx){
   const rows = (w.items||[]).map(i=>`
     <tr class="border-t border-slate-100">
       <td class="px-3 py-2">${fmtDate(i.date)}</td>
-      <td class="px-3 py-2">${i.name||i.ticker}<div class="text-xs text-slate-400">${i.ticker||''}</div></td>
+      <td class="px-3 py-2">${esc(i.name||i.ticker)}<div class="text-xs text-slate-400">${esc(i.ticker||'')}</div></td>
       <td class="px-3 py-2 text-right font-medium">${fmtRub0(i.amount)}</td>
     </tr>`).join('');
   document.getElementById('modalBody').innerHTML = rows
