@@ -763,6 +763,8 @@ document.getElementById('bksEnrichBtn').onclick = async ()=>{
 };
 
 (async function boot(){
+  // сразу показываем форму входа: не оставляем пустой экран, пока serverless просыпается
+  showAuth();
   await detectMode();
   if(STATIC_MODE && !DEFAULT_API_BASE){
     document.getElementById('app').classList.remove('hidden');
