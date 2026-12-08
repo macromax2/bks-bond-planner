@@ -166,6 +166,15 @@ const fmtRub0 = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{style:'cur
 const fmtNum = v => v==null ? '—' : new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(v);
 const fmtPct = v => v==null ? '—' : `${Number(v).toFixed(2)}%`;
 const fmtDate = iso => { if(!iso) return '—'; const [y,m,d] = String(iso).slice(0,10).split('-'); return `${d}.${m}.${y}`; };
+// время последней синхронизации — в локальной зоне (в базе оно хранится в UTC,
+// иначе ночью подписывался бы вчерашний день)
+const fmtStamp = iso => {
+  if(!iso) return '';
+  const d = new Date(iso);
+  if(isNaN(d.getTime())) return fmtDate(iso);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 // имена бумаг и эмитентов приходят из внешних источников (MOEX/БКС) — экранируем,
 // чтобы кавычки и спецсимволы не ломали разметку
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -479,7 +488,12 @@ async function load(){
     const c = await api('/api/dashboard/calendar?months=12');
     calendarMonths = c.months || [];
     if(calendarView === 'weeks'){ await loadWeeks(); } else { renderCalendar(calendarMonths); }
-    setStatus(s.as_of ? `Данные на ${fmtDate(s.as_of)}` : (STATIC_MODE ? (API_BASE ? 'Нет связи с сервером.' : 'Нет данных — укажите адрес сервера.') : 'Портфель пуст — подключите БКС.'));
+    setStatus(
+      s.as_of
+        ? `Обновлено ${fmtStamp(s.as_of)} · портфель БКС (цены и остатки — как в кабинете)`
+        : (STATIC_MODE ? (API_BASE ? 'Нет связи с сервером.' : 'Нет данных — укажите адрес сервера.') : 'Портфель пуст — подключите БКС.')
+    );
+    autoSyncIfStale().catch(()=>{});
   }catch(e){ setStatus(e.message, true); }
 }
 
@@ -758,7 +772,7 @@ document.getElementById('bksConnectBtn').onclick = async ()=>{
   }catch(e){ rep.textContent = 'Ошибка подключения: ' + e.message; }
 };
 
-document.getElementById('bksSyncBtn').onclick = async ()=>{
+async function syncPortfolio(){
   const rep = document.getElementById('bksReport');
   rep.textContent = 'Синхронизация портфеля БКС…';
   try{
@@ -783,7 +797,25 @@ document.getElementById('bksSyncBtn').onclick = async ()=>{
     }
     await load();
   }catch(e){ rep.textContent = 'Ошибка синхронизации: ' + e.message; }
-};
+}
+document.getElementById('bksSyncBtn').onclick = ()=> syncPortfolio();
+
+/* Портфель без свежей синхронизации стареет: при открытии страницы, если данные
+   старше 20 минут, подтягиваем их сами (один раз за сессию, только при
+   подключённом токене). Тихо — при любой ошибке просто оставляем как есть. */
+let autoSyncTried = false;
+async function autoSyncIfStale(){
+  try{
+    if(STATIC_MODE || !token() || autoSyncTried) return;
+    if(!summaryData || !summaryData.as_of) return;
+    const age = Date.now() - new Date(summaryData.as_of).getTime();
+    if(!(age > 20 * 60 * 1000)) return;
+    const st = await api('/api/bks/status');
+    if(!st || !st.connected) return;
+    autoSyncTried = true;
+    await syncPortfolio();
+  }catch(e){ /* не мешаем просмотру: ручной «Синхронизировать» доступен */ }
+}
 
 document.getElementById('bksCheckBtn').onclick = async ()=>{
   const rep = document.getElementById('bksReport');
